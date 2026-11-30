@@ -6,16 +6,11 @@ use tauri_plugin_dialog::DialogExt;
 #[derive(Clone,Serialize)]
 pub struct SlideFile {pub content:String,pub path:String}
 #[derive(Default)]
-pub struct SlidesState {allowed:Mutex<HashMap<PathBuf,String>>,pending:Mutex<Option<SlideFile>>,ready:Mutex<bool>,drawing:Mutex<Option<serde_json::Value>>,fonts:Mutex<Option<std::sync::Arc<resvg::usvg::fontdb::Database>>>,recovery_gate:Mutex<()>}
+pub struct SlidesState {allowed:Mutex<HashMap<PathBuf,String>>,pending:Mutex<Option<SlideFile>>,ready:Mutex<bool>,fonts:Mutex<Option<std::sync::Arc<resvg::usvg::fontdb::Database>>>,recovery_gate:Mutex<()>}
 fn validate(content:&str)->Result<(),String>{
  if content.len()>100*1024*1024{return Err("课件超过 100MB".into());}
  let v:serde_json::Value=serde_json::from_str(content).map_err(vault::err)?;
  if v["type"]!="tranmathslides"||v["version"]!=1||!v["slides"].is_array(){return Err("不是有效的 .tms 课件".into());}Ok(())
-}
-pub fn show(app:&tauri::AppHandle)->Result<(),String>{
- if let Some(w)=app.get_webview_window("slides"){w.show().map_err(vault::err)?;return w.set_focus().map_err(vault::err);}
- *app.state::<SlidesState>().ready.lock().map_err(vault::err)?=false;
- tauri::WebviewWindowBuilder::new(app,"slides",tauri::WebviewUrl::App("index.html?slides=1".into())).title("TranMathSlides").inner_size(1440.,900.).min_inner_size(1100.,700.).build().map_err(vault::err)?;Ok(())
 }
 pub fn receive(app:&tauri::AppHandle,path:PathBuf)->Result<(),String>{
  if !path.extension().is_some_and(|s|s.eq_ignore_ascii_case("tms")){return Err("请选择 .tms 课件".into());}
@@ -24,7 +19,7 @@ pub fn receive(app:&tauri::AppHandle,path:PathBuf)->Result<(),String>{
  let content=fs::read_to_string(&path).map_err(vault::err)?;validate(&content)?;
  let state=app.state::<SlidesState>();state.allowed.lock().map_err(vault::err)?.insert(path.clone(),vault::hash(content.as_bytes()));
  let file=SlideFile{content,path:path.to_string_lossy().into_owned()};
- show(app)?;
+
  if *state.ready.lock().map_err(vault::err)?{app.emit_to("slides","slides-file",file).map_err(vault::err)?;}else{*state.pending.lock().map_err(vault::err)?=Some(file);}Ok(())
 }
 fn only(w:&tauri::WebviewWindow)->Result<(),String>{if w.label()!="slides"{return Err("此操作仅用于 TranMathSlides 窗口".into());}Ok(())}
@@ -63,17 +58,8 @@ pub async fn slides_preview(app:tauri::AppHandle,window:tauri::WebviewWindow,con
  result.map_err(vault::err)?;Ok(())}).await.map_err(vault::err)?
 }
 
-#[tauri::command]
-pub fn slides_request_drawing(app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<(),String>{only(&window)?;if app.get_webview_window("drawing").is_none(){return Err("请先打开 Mathdraw 绘图窗口".into());}app.emit_to("drawing","drawing-send-slides",()).map_err(vault::err)}
-#[tauri::command]
-pub fn slides_insert_drawing(app:tauri::AppHandle,window:tauri::WebviewWindow,drawing:serde_json::Value)->Result<(),String>{
- if window.label()!="drawing"||!drawing["objects"].is_array(){return Err("画板数据无效".into());}show(&app)?;let state=app.state::<SlidesState>();if *state.ready.lock().map_err(vault::err)?{app.emit_to("slides","slides-drawing",drawing).map_err(vault::err)?;}else{*state.drawing.lock().map_err(vault::err)?=Some(drawing);}Ok(())
-}
-#[tauri::command]
-pub fn slides_take_drawing(window:tauri::WebviewWindow,state:State<'_,SlidesState>)->Result<Option<serde_json::Value>,String>{only(&window)?;Ok(state.drawing.lock().map_err(vault::err)?.take())}
-
 fn font_database(app:&tauri::AppHandle)->Result<std::sync::Arc<resvg::usvg::fontdb::Database>,String>{
-let state=app.state::<SlidesState>();let mut cache=state.fonts.lock().map_err(vault::err)?;let db=if let Some(db)=&*cache{db.clone()}else{let mut db=resvg::usvg::fontdb::Database::new();db.load_system_fonts();db.load_fonts_dir(app.path().resource_dir().map_err(vault::err)?.join("katex-fonts"));if cfg!(debug_assertions){db.load_fonts_dir(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../node_modules/katex/dist/fonts"));}db.load_fonts_dir(app.path().app_config_dir().map_err(vault::err)?.join("drawing").join("fonts"));db.set_serif_family("Times New Roman");let db=std::sync::Arc::new(db);*cache=Some(db.clone());db};drop(cache);Ok(db)
+let state=app.state::<SlidesState>();let mut cache=state.fonts.lock().map_err(vault::err)?;let db=if let Some(db)=&*cache{db.clone()}else{let mut db=resvg::usvg::fontdb::Database::new();db.load_system_fonts();db.load_fonts_dir(app.path().resource_dir().map_err(vault::err)?.join("katex-fonts"));if cfg!(debug_assertions){db.load_fonts_dir(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../node_modules/katex/dist/fonts"));}db.load_fonts_dir(crate::toolbox::drawing_settings(&app)?.join("drawing").join("fonts"));db.set_serif_family("Times New Roman");let db=std::sync::Arc::new(db);*cache=Some(db.clone());db};drop(cache);Ok(db)
 }
 #[tauri::command]
 pub async fn slides_fonts(app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Vec<String>,String>{
@@ -87,9 +73,9 @@ pub async fn slides_fonts(app:tauri::AppHandle,window:tauri::WebviewWindow)->Res
 
 #[tauri::command]
 pub async fn slides_recover(app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Option<String>,String>{
- only(&window)?;tauri::async_runtime::spawn_blocking(move||{let p=app.path().app_config_dir().map_err(vault::err)?.join("slides/recovery.json");if !p.exists(){return Ok(None);}if p.metadata().map_err(vault::err)?.len()>100*1024*1024{return Err("恢复文件过大".into());}let content=fs::read_to_string(p).map_err(vault::err)?;validate(&content)?;Ok(Some(content))}).await.map_err(vault::err)?
+ only(&window)?;tauri::async_runtime::spawn_blocking(move||{let p=crate::toolbox::drawing_settings(&app)?.join("slides/recovery.json");if !p.exists(){return Ok(None);}if p.metadata().map_err(vault::err)?.len()>100*1024*1024{return Err("恢复文件过大".into());}let content=fs::read_to_string(p).map_err(vault::err)?;validate(&content)?;Ok(Some(content))}).await.map_err(vault::err)?
 }
 #[tauri::command]
 pub async fn slides_recover_save(app:tauri::AppHandle,window:tauri::WebviewWindow,content:String)->Result<(),String>{
- only(&window)?;validate(&content)?;tauri::async_runtime::spawn_blocking(move||{let state=app.state::<SlidesState>();let _gate=state.recovery_gate.lock().map_err(vault::err)?;let dir=app.path().app_config_dir().map_err(vault::err)?.join("slides");fs::create_dir_all(&dir).map_err(vault::err)?;vault::atomic_write(&dir.join("recovery.json"),content.as_bytes())}).await.map_err(vault::err)?
+ only(&window)?;validate(&content)?;tauri::async_runtime::spawn_blocking(move||{let state=app.state::<SlidesState>();let _gate=state.recovery_gate.lock().map_err(vault::err)?;let dir=crate::toolbox::drawing_settings(&app)?.join("slides");fs::create_dir_all(&dir).map_err(vault::err)?;vault::atomic_write(&dir.join("recovery.json"),content.as_bytes())}).await.map_err(vault::err)?
 }

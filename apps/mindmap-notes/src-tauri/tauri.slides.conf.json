@@ -1,0 +1,37 @@
+{
+  "productName": "MathSlides",
+  "mainBinaryName": "mathslides",
+  "identifier": "lab.chuan.mathslides",
+  "app": {
+    "windows": [
+      {
+        "label": "slides",
+        "title": "MathSlides",
+        "url": "index.html?slides=1",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1100,
+        "minHeight": 700
+      }
+    ]
+  },
+  "bundle": {
+    "shortDescription": "数学课件编辑与放映",
+    "macOS": {
+      "signingIdentity": "-"
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "tms"
+        ],
+        "name": "TranMathSlides",
+        "description": "TranMathSlides presentation",
+        "role": "Editor",
+        "mimeType": "application/x-tranmathslides"
+      }
+    ],
+    "createUpdaterArtifacts": false
+  },
+  "plugins": null
+}

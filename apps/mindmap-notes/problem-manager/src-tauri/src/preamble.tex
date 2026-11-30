@@ -1,0 +1,142 @@
+\documentclass[12pt,fontset=none]{ctexart}
+\usepackage[a4paper,left=3.17cm,right=3.17cm,top=2.54cm,bottom=2.54cm]{geometry}
+\usepackage{fontspec}
+\usepackage{xeCJK}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{newtxmath}
+\usepackage{array}
+\usepackage{ragged2e}
+\usepackage{xcolor}
+\usepackage{calc}
+\usepackage{graphicx}
+\usepackage{needspace}
+\usepackage[hidelinks]{hyperref}
+\usepackage{bookmark}
+\usepackage{zref-savepos,zref-abspage}
+\makeatletter
+\zref@addprop{savepos}{abspage}
+\makeatother
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.25em}
+\linespread{1.38}
+\setlength{\lineskip}{6pt}
+\setlength{\lineskiplimit}{5pt}
+\pagestyle{empty}
+\IfFontExistsTF{Times New Roman}{
+  \setmainfont[NFSSFamily=pmTimes]{Times New Roman}
+}{
+  \setmainfont[NFSSFamily=pmTimes, Extension=.otf, UprightFont=*-regular,
+    ItalicFont=*-italic, BoldFont=*-bold, BoldItalicFont=*-bolditalic]{texgyretermes}
+}
+\IfFontExistsTF{SimSun}{\setCJKmainfont{SimSun}}{\IfFontExistsTF{Songti SC}{\setCJKmainfont{Songti SC}}{\setCJKmainfont{FandolSong-Regular}}}
+\IfFontExistsTF{SimHei}{\newCJKfontfamily\PMTitleCJK{SimHei}}{\IfFontExistsTF{Heiti SC}{\newCJKfontfamily\PMTitleCJK{Heiti SC}}{\newCJKfontfamily\PMTitleCJK{FandolHei-Regular}}}
+% Use the text faces for ordinary letters and digits, with NewTX for symbols.
+\DeclareSymbolFont{PMMathItalic}{TU}{pmTimes}{m}{it}
+\DeclareSymbolFont{PMMathRoman}{TU}{pmTimes}{m}{n}
+\SetSymbolFont{PMMathItalic}{bold}{TU}{pmTimes}{b}{it}
+\SetSymbolFont{PMMathRoman}{bold}{TU}{pmTimes}{b}{n}
+\SetMathAlphabet{\mathit}{normal}{TU}{pmTimes}{m}{it}
+\SetMathAlphabet{\mathit}{bold}{TU}{pmTimes}{b}{it}
+\SetMathAlphabet{\mathbf}{normal}{TU}{pmTimes}{b}{n}
+\SetMathAlphabet{\mathbf}{bold}{TU}{pmTimes}{b}{n}
+\DeclareSymbolFontAlphabet{\mathrm}{PMMathRoman}
+\makeatletter
+\renewcommand{\operator@font}{\mathgroup\symPMMathRoman}
+\newcommand{\PMMathRange}[3]{%
+  \count@=`#1\relax
+  \loop
+    \Umathcode\count@=7 #3 \count@
+    \advance\count@\@ne
+  \ifnum\count@<\numexpr`#2+1\relax
+  \repeat
+}
+\PMMathRange{0}{9}{\symPMMathRoman}
+\PMMathRange{A}{Z}{\symPMMathItalic}
+\PMMathRange{a}{z}{\symPMMathItalic}
+\newcommand{\PMGreek}[3]{%
+  \Umathchardef#1=0 #2 `#3\relax
+  \Umathcode`#3=7 #2 `#3\relax
+}
+\PMGreek{\alpha}{\symPMMathItalic}{α}
+\PMGreek{\beta}{\symPMMathItalic}{β}
+\PMGreek{\gamma}{\symPMMathItalic}{γ}
+\PMGreek{\delta}{\symPMMathItalic}{δ}
+\PMGreek{\epsilon}{\symPMMathItalic}{ϵ}
+\PMGreek{\varepsilon}{\symPMMathItalic}{ε}
+\PMGreek{\zeta}{\symPMMathItalic}{ζ}
+\PMGreek{\eta}{\symPMMathItalic}{η}
+\PMGreek{\theta}{\symPMMathItalic}{θ}
+\PMGreek{\vartheta}{\symPMMathItalic}{ϑ}
+\PMGreek{\iota}{\symPMMathItalic}{ι}
+\PMGreek{\kappa}{\symPMMathItalic}{κ}
+% Termes lacks variant kappa. Use the NewTX glyph when the text face lacks it.
+\begingroup\itshape
+\iffontchar\font"03F0
+  \endgroup\PMGreek{\varkappa}{\symPMMathItalic}{ϰ}
+\else
+  \endgroup
+\fi
+\PMGreek{\lambda}{\symPMMathItalic}{λ}
+\PMGreek{\mu}{\symPMMathItalic}{μ}
+\PMGreek{\nu}{\symPMMathItalic}{ν}
+\PMGreek{\xi}{\symPMMathItalic}{ξ}
+\PMGreek{\pi}{\symPMMathItalic}{π}
+\PMGreek{\varpi}{\symPMMathItalic}{ϖ}
+\PMGreek{\rho}{\symPMMathItalic}{ρ}
+\PMGreek{\varrho}{\symPMMathItalic}{ϱ}
+\PMGreek{\sigma}{\symPMMathItalic}{σ}
+\PMGreek{\varsigma}{\symPMMathItalic}{ς}
+\PMGreek{\tau}{\symPMMathItalic}{τ}
+\PMGreek{\upsilon}{\symPMMathItalic}{υ}
+\PMGreek{\phi}{\symPMMathItalic}{ϕ}
+\PMGreek{\varphi}{\symPMMathItalic}{φ}
+\PMGreek{\chi}{\symPMMathItalic}{χ}
+\PMGreek{\psi}{\symPMMathItalic}{ψ}
+\PMGreek{\omega}{\symPMMathItalic}{ω}
+\PMGreek{\Gamma}{\symPMMathRoman}{Γ}
+\PMGreek{\Delta}{\symPMMathRoman}{Δ}
+\PMGreek{\Theta}{\symPMMathRoman}{Θ}
+\PMGreek{\Lambda}{\symPMMathRoman}{Λ}
+\PMGreek{\Xi}{\symPMMathRoman}{Ξ}
+\PMGreek{\Pi}{\symPMMathRoman}{Π}
+\PMGreek{\Sigma}{\symPMMathRoman}{Σ}
+\PMGreek{\Upsilon}{\symPMMathRoman}{Υ}
+\PMGreek{\Phi}{\symPMMathRoman}{Φ}
+\PMGreek{\Psi}{\symPMMathRoman}{Ψ}
+\PMGreek{\Omega}{\symPMMathRoman}{Ω}
+\makeatother
+\color{black}
+\newlength{\PMQuestionIndent}
+\setlength{\PMQuestionIndent}{1.5em}
+\newlength{\PMOptionTextIndent}
+\setlength{\PMOptionTextIndent}{1.5em}
+\newcommand{\PMOptionLabelWidth}{1.6em}
+\newcommand{\PMLabelIndent}{4.6em}
+\newcommand{\PMOptionCell}[2]{%
+  \parbox[t]{\linewidth}{%
+    \hangindent=\PMOptionLabelWidth\hangafter=1\noindent\makebox[\PMOptionLabelWidth][l]{#1.}#2%
+  }%
+}
+\newcommand{\PMOptionBlock}[1]{%
+  \par\noindent\hspace*{\PMOptionTextIndent}\begin{minipage}{\dimexpr\linewidth-\PMOptionTextIndent\relax}#1\end{minipage}\par%
+}
+\newcommand{\PMQuestionLine}[3]{%
+  \par\settowidth{\PMQuestionIndent}{#1．}\setlength{\PMOptionTextIndent}{\PMQuestionIndent}%
+  \noindent\hangindent=\PMQuestionIndent\hangafter=1%
+  \zsavepos{pm-pos-#1}\hypertarget{pm-question-#1}{}\bookmark[dest=pm-question-#1,level=0]{第#1题}%
+  \makebox[\PMQuestionIndent][l]{#1．}#2#3\par%
+}
+\newcommand{\PMLabelLine}[2]{%
+  \par\noindent\hangindent=\PMLabelIndent\hangafter=1\textbf{#1：}#2\par%
+}
+\newcommand{\PMAnswerFirst}[1]{%
+  \par\noindent\textbf{答案：}\hspace{0.6em}#1\par%
+}
+\newcommand{\PMAnswerParagraph}[1]{%
+  \par\noindent\hspace*{2em}#1\par%
+}
+% Leave solution space only when it fits on the current page; otherwise start the next question immediately.
+\newcommand{\PMSolutionBlank}{%
+  \par\begingroup\dimen0=\pagegoal\advance\dimen0 by-\pagetotal
+  \ifdim\dimen0>11\baselineskip\vspace*{9\baselineskip}\fi\endgroup%
+}

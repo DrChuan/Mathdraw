@@ -21,18 +21,7 @@
     "createUpdaterArtifacts": true,
     "macOS": {
       "signingIdentity": "-"
-    },
-    "fileAssociations": [
-      {
-        "ext": [
-          "tms"
-        ],
-        "name": "TranMathSlides",
-        "description": "TranMathSlides presentation",
-        "role": "Editor",
-        "mimeType": "application/x-tranmathslides"
-      }
-    ]
+    }
   },
   "plugins": {
     "updater": {

@@ -1,0 +1,26 @@
+.toolbox {
+  min-height: 100vh;
+  padding: 30px clamp(22px, 6vw, 54px) 12px;
+  background: #f5f6fa;
+  color: #17263a;
+  font-family: system-ui, sans-serif;
+}
+.toolbox header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.toolbox h1 { margin: 0 0 20px; font-size: 28px; }
+.toolbox header span, .toolbox button > span:last-child { color: #516377; font-size: 13px; }
+.toolbox-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.toolbox-grid button {
+  display: grid; justify-items: start; gap: 5px; min-width: 0; padding: 14px;
+  border: 1px solid #d9e1eb; border-radius: 12px; background: white; color: inherit; cursor: pointer;
+  text-align: left;
+}
+.toolbox-grid button:hover { border-color: #8299bb; background: #fcfdff; }
+.toolbox-grid button:focus-visible { outline: 3px solid #325ba4; outline-offset: 2px; }
+.toolbox-grid button:disabled { cursor: wait; }
+.toolbox-grid strong { font-size: 16px; overflow-wrap: anywhere; }
+.toolbox-icon { display: grid; place-items: center; width: 37px; height: 37px; border-radius: 8px; margin-bottom: 4px; }
+.toolbox-icon.blue { background: #e8efff; color: #2958a8; }
+.toolbox-icon.violet { background: #f1eaff; color: #6b42a8; }
+.toolbox-icon.green { background: #e1f4ee; color: #1c735a; }
+.toolbox-icon.amber { background: #fff0d5; color: #915c16; }
+.toolbox-status { margin: 12px 0 0; color: #a12323; font-size: 13px; }

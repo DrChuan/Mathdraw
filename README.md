@@ -2,6 +2,10 @@
 
 用于高中数学试卷、讲义的本地桌面绘图工具，支持平面与空间几何。
 
+## 数学工具箱
+
+源码版现在包含四个独立应用：MathDraw、MathSlides、ProblemManager 和 PaperManager。双击「启动数学绘图」脚本打开工具箱，或执行 `node scripts/build-toolbox.mjs` 生成本机安装包。数据兼容和跨平台打包说明见[数学工具箱文档](scripts/README-toolbox.md)。
+
 ## 下载
 
 请到 [Releases](https://github.com/DrChuan/Mathdraw/releases/latest) 下载最新版本。

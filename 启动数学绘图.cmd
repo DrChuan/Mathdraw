@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0"
-node scripts\launch-drawing.mjs
+node scripts\build-toolbox.mjs --run
 if errorlevel 1 pause

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { hasConstraintMotions,settleConstraintMotions } from './constraintPending';
 import UpdateNotice from "./UpdateNotice";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Copy, Download, X } from "lucide-react";
@@ -44,12 +44,31 @@ export default function DrawingApp() {
     }>({ path: null, hash: null }),
     fileRef = useRef(file);
   fileRef.current = file;
-  useEffect(()=>{let disposed=false;let stop:(()=>void)|undefined;void listen("drawing-send-slides",()=>{void invoke("slides_insert_drawing",{drawing:docRef.current}).catch(e=>setError(String(e)));}).then(f=>{if(disposed)f();else stop=f;});return()=>{disposed=true;stop?.();};},[]);
   const savedText = useRef(stringify(doc)),
     [ready, setReady] = useState(false),
     [error, setError] = useState(""),
     [status, setStatus] = useState(""),
     [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!isTauri() || !ready) return;
+    let polling = false;
+    let disposed = false;
+    const timer = setInterval(async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const token = await invoke<string | null>("drawing_slide_request");
+        if (token && !disposed) {
+          await invoke("drawing_slide_response", { token, drawing: docRef.current });
+        }
+      } catch (error) {
+        if (!disposed) setError(message(error));
+      } finally {
+        polling = false;
+      }
+    }, 500);
+    return () => { disposed = true; clearInterval(timer); };
+  }, [ready]);
   const [intent, setIntent] = useState<Intent | null>(null),
     intentRef = useRef<Intent | null>(null),
     closeLock = useRef(false),
