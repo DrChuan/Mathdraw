@@ -18,3 +18,10 @@ export function angleMark(a:Vec3,b:Vec3,c:Vec3,radius:number,planeNormal:Vec3) {
   const count=Math.max(8,Math.ceil(angle*24));
   return {angle,points:Array.from({length:count+1},(_,i)=>at(angle*i/count)),mid:at(angle/2)};
 }
+
+export function rightAngleMark(a:Vec3,b:Vec3,c:Vec3,radius:number):Vec3[]|undefined {
+  const u=sub(a,b),v=sub(c,b),length=norm(u)*norm(v);
+  if(length<1e-18||Math.abs(dot(u,v))>3e-6*length)return;
+  const left=mul(unit(u),radius),right=mul(unit(v),radius);
+  return [add(b,left),add(b,add(left,right)),add(b,right)];
+}

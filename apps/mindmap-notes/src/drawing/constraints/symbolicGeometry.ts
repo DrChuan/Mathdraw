@@ -52,8 +52,10 @@ export function symbolicGeometry(problem:ConstraintProblem,point:(name:string)=>
     }
     case 'collinear':zero(crossSource(difference(point(r[0][1]),point(r[0][0])),difference(point(r[0][2]),point(r[0][0]))));nonzero(difference(point(r[0][1]),point(r[0][0])));break;
     case 'coplanar':sources.push(`${productSum(normal(r[0]),difference(point(r[0][3]),point(r[0][0])))}=0`);nonzero(normal(r[0]));break;
+    case 'onLine':
+    case 'onRay':
     case 'onSegment':{
-     const d=v(r[1]),delta=difference(point(r[0][0]),point(r[1][0]));nonzero(d);zero(crossSource(d,delta));sources.push(`${productSum(delta,d)}>=0`,`(${square(d)})-(${productSum(delta,d)})>=0`);break;
+     const d=v(r[1]),delta=difference(point(r[0][0]),point(r[1][0]));nonzero(d);zero(crossSource(d,delta));if(c.kind!=="onLine")sources.push(`${productSum(delta,d)}>=0`);if(c.kind==="onSegment")sources.push(`(${square(d)})-(${productSum(delta,d)})>=0`);break;
     }
     case 'pointLineDistance':{
      const d=v(r[1]),delta=difference(point(r[0][0]),point(r[1][0]));nonzero(d);sources.push(`${square(crossSource(delta,d))}=(${value})^2*(${square(d)})`,`(${value})>=0`);break;
@@ -61,12 +63,13 @@ export function symbolicGeometry(problem:ConstraintProblem,point:(name:string)=>
     case 'pointPlaneDistance':{
      const n=normal(r[1]),delta=difference(point(r[0][0]),point(r[1][0]));nonzero(n);sources.push(`(${productSum(delta,n)})^2=(${value})^2*(${square(n)})`,`(${value})>=0`);break;
     }
-    case 'vertexAngle':case 'lineAngle':case 'linePlaneAngle':{
+    case 'vertexAngle':case 'lineAngle':case 'linePlaneAngle':case 'planePlaneAngle':{
      const x=c.kind==='vertexAngle'?difference(point(r[0][0]),point(r[1][0])):a,y=c.kind==='vertexAngle'?difference(point(r[2][0]),point(r[1][0])):b;
      const k=owner&&angleConstant(owner,c.kind==='linePlaneAngle');if(k===undefined){unsupported.push(owner?.source??c.kind);break;}nonzero(x);nonzero(y);
      sources.push(`(${productSum(x,y)})^2=(${k})^2*(${square(x)})*(${square(y)})`);
      if(c.kind==='vertexAngle')sources.push(`(${productSum(x,y)})*(${k})>=0`);break;
     }
+    case 'convexPolygon':{nonzero(normal(r[0]));if(r[0].length>3)unsupported.push(owner?.source??'多边形有效性');break;}
     case 'regularPolygon':{
      const names=r[0],n=names.length,ratios:Record<number,string[]>={3:['0','1'],4:['0','1','2'],5:['0','1','(3+sqrt(5))/2'],6:['0','1','3','4'],8:['0','1','2+sqrt(2)','3+2*sqrt(2)','4+2*sqrt(2)']},factors=ratios[n];
      if(!factors){unsupported.push(owner?.source??'正多边形');break;}const side=square(difference(point(names[1]),point(names[0])));sources.push(`${side}>0`);nonzero(normal(names));
@@ -76,7 +79,21 @@ export function symbolicGeometry(problem:ConstraintProblem,point:(name:string)=>
      const axis=v(r[0]),x=difference(point(r[1][0]),point(r[0][0])),y=difference(point(r[2][0]),point(r[0][0])),aa=square(axis),u=x.map((v,i)=>`(${aa})*(${v})-(${productSum(x,axis)})*(${axis[i]})`),w=y.map((v,i)=>`(${aa})*(${v})-(${productSum(y,axis)})*(${axis[i]})`),k=owner&&angleConstant(owner);
      if(k===undefined){unsupported.push(owner?.source??'二面角');break;}nonzero(axis);nonzero(u);nonzero(w);sources.push(`(${productSum(u,w)})^2=(${k})^2*(${square(u)})*(${square(w)})`,`(${productSum(u,w)})*(${k})>=0`);break;
     }
-    case 'scalarEquation':{const parsed=scalarRelation(owner!.source,problem.points);if(parsed.measures.some(m=>m.angle)){unsupported.push(owner!.source);break;}const replacements=Object.fromEntries(parsed.measures.map(m=>[m.name,`sqrt(${square(difference(point(m.points[1]),point(m.points[0])))})`]));sources.push(substituteNames(parsed.prepared,replacements));break;}
+    case 'scalarEquation':{
+     const parsed=scalarRelation(owner!.source,problem.points);
+     let prepared=parsed.prepared;
+     const replacements:Record<string,string>={};
+     for(const m of parsed.measures){
+      if(!m.angle){replacements[m.name]=`sqrt(${square(difference(point(m.points[1]),point(m.points[0])))})`;continue;}
+      const u=difference(point(m.points[0]),point(m.points[1])),v=difference(point(m.points[2]),point(m.points[1]));
+      nonzero(u);nonzero(v);
+      const cosine=`(${productSum(u,v)})/sqrt((${square(u)})*(${square(v)}))`;
+      const sine=`sqrt((${square(crossSource(u,v))})/((${square(u)})*(${square(v)})))`;
+      prepared=prepared.replace(new RegExp(`\\b(sin|cos|tan)\\(${m.name}\\*pi/180\\)`,'g'),(_,fn:string)=>`(${fn==='sin'?sine:fn==='cos'?cosine:`(${sine})/(${cosine})`})`);
+     }
+     if(parsed.measures.some(m=>m.angle&&new RegExp(`\\b${m.name}\\b`).test(prepared))){unsupported.push(owner!.source);break;}
+     sources.push(substituteNames(prepared,replacements));break;
+    }
     case 'volume':{
      const names=r[0];if(c.solid==='pyramid'||c.solid==='prism'){
       const base=c.solid==='pyramid'?names.slice(1):names.slice(0,names.length/2),top=c.solid==='pyramid'?names[0]:names[names.length/2];

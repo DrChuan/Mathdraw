@@ -26,7 +26,7 @@ it('creates native tangents from a free exterior point without requiring an inci
 });
 describe('names, derived parameter names and batched declarations',()=>{
  it.each(['l1','l_1','l_1_2','longLine_1'])('creates %s and its direction parameter without a second naming rule',name=>{
-  const p=setup(`A=(0,0)\n${name}=过点直线(A)`);expect(p.planar.document.objects.some(o=>objectSymbol(o)===name)).toBe(true);expect(p.planar.document.objects.some(o=>objectSymbol(o)===name+'_t')).toBe(true);
+  const p=setup(`A=(0,0)\n${name}=过点直线(A)`);const canonical=name==='l1'?'l_1':name;expect(p.planar.document.objects.some(o=>objectSymbol(o)===canonical)).toBe(true);expect(p.planar.document.objects.some(o=>objectSymbol(o)===canonical+'_t')).toBe(true);
  });
  it('uses uppercase curves and valid subscripted default line names, leaving textbook c available',()=>{
   let d=newDrawing();expect(nextSymbol(d,'curve')).toBe('C');d=applyDefinition(d,'A=(0,0)');d=applyDefinition(d,'B=(1,0)');d=applyDefinition(d,'l=Line(A,B)');expect(nextSymbol(d,'line')).toBe('l_1');d=applyDefinition(d,'l_1=Line(A,B)');expect(nextSymbol(d,'line')).toBe('l_2');

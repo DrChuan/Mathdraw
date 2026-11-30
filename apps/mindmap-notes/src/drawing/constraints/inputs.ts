@@ -53,11 +53,12 @@ export function updatePlanarInput(problem:ConstraintProblem,id:string,change:{fi
  if('value'in change){
   if(!fields.includes(change.field)||!Number.isFinite(change.value)||Math.abs(change.value)>1e9)throw Error('输入值无效');
   if(o.kind==='number'&&change.field==='value'){o.value=change.value;o.expression=String(change.value);o.references={};}
-  else if(o.kind==='curve'){const [parent,key]=change.field.split('.');(o as unknown as Record<string,Record<string,number>>)[parent][key]=change.value;}
+  else if(o.kind==='curve'){delete o.literalSource;const [parent,key]=change.field.split('.');if(o.preset?.sources&&parent==='preset')delete o.preset.sources[key as keyof typeof o.preset.sources];(o as unknown as Record<string,Record<string,number>>)[parent][key]=change.value;}
   else throw Error('请通过拖动改变该点');
  }else {
   if(o.kind!=='point'||change.target.some(n=>!Number.isFinite(n)||Math.abs(n)>1e9))throw Error('点位置无效');
   const c=o.construction;
+  delete o.literalSource;
   if(c.type==='free'){
    const plane=coordinatePlane(context.document),old=toPlane(plane,c.position),target=toPlane(plane,change.target);
    o.construction={type:'free',position:fromPlane(plane,fields.includes('x')?target[0]:old[0],fields.includes('y')?target[1]:old[1])};

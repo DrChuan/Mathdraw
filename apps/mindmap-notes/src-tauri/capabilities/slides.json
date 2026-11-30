@@ -1,0 +1,6 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "slides-window",
+  "windows": ["slides"],
+  "permissions": ["core:window:allow-destroy", "dialog:allow-confirm"]
+}

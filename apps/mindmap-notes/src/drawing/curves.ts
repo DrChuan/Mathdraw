@@ -25,7 +25,9 @@ export function compactPresetEquation(curve: DrawingCurve): string {
 export function presetEquation(p: NonNullable<DrawingCurve["preset"]>): string {
   const fmt = (n: number) => String(Number(n.toPrecision(12)));
   const shift = (name: string, n: number) => n === 0 ? name : `(${name}${n < 0 ? "+" : "-"}${fmt(Math.abs(n))})`;
-  const u = shift("x", p.h), v = shift("y", p.k);
+  const literal = (key:"h"|"k"|"a"|"b") => p.sources?.[key];
+  const u = literal("h") ? `(x-(${literal("h")}))` : shift("x", p.h);
+  const v = literal("k") ? `(y-(${literal("k")}))` : shift("y", p.k);
   const rad = (p.angle * Math.PI) / 180;
   const coefficient = (n: number) => Math.abs(n) < 1e-12 ? 0 : Number(n.toPrecision(12));
   const c = coefficient(Math.cos(rad)), s = coefficient(Math.sin(rad));
@@ -35,12 +37,13 @@ export function presetEquation(p: NonNullable<DrawingCurve["preset"]>): string {
     return terms.length > 1 ? `(${text})` : text.startsWith("-") ? `(${text})` : text;
   };
   const x = linear(c, s), y = linear(-s, c);
-  const fraction = (t: string, a: number) => a === 1 ? `${t}^2` : `\\frac{${t}^2}{${fmt(a * a)}}`;
-  if (p.type === "circle") return `${u}^2+${v}^2=${fmt(p.a * p.a)}`;
-  if (p.type === "ellipse") return `${fraction(x, p.a)}+${fraction(y, p.b)}=1`;
-  if (p.type === "hyperbola") return `${fraction(x, p.a)}-${fraction(y, p.b)}=1`;
+  const square = (key:"a"|"b") => literal(key) ? `(${literal(key)})^2` : fmt(p[key]*p[key]);
+  const fraction = (t: string, key:"a"|"b") => p[key] === 1 && !literal(key) ? `${t}^2` : `\\frac{${t}^2}{${square(key)}}`;
+  if (p.type === "circle") return `${u}^2+${v}^2=${square("a")}`;
+  if (p.type === "ellipse") return `${fraction(x, "a")}+${fraction(y, "b")}=1`;
+  if (p.type === "hyperbola") return `${fraction(x, "a")}-${fraction(y, "b")}=1`;
   const a = 2 * p.a;
-  return `${y}^2=${a === 1 ? "" : a === -1 ? "-" : fmt(a)}${x}`;
+  return `${y}^2=${literal("a") ? `2*(${literal("a")})*` : a === 1 ? "" : a === -1 ? "-" : fmt(a)}${x}`;
 }
 export function sampleCurve(
   curve: DrawingCurve,

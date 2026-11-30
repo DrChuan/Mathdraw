@@ -31,6 +31,14 @@ export function expandConditions(problem:ConstraintProblem):Primitive[] {
       } else put(c.kind,c.refs);
       continue;
     }
+    if(c.kind==="quadrilateral"||c.kind==="trapezoid"){
+      put("coplanar",c.refs);
+      if(c.kind==="trapezoid"){
+        const [a,b,d,e]=c.refs[0];
+        put("parallel",[[a,b],[d,e]]);
+      }
+      continue;
+    }
     if(!["parallelogram","rectangle","rhombus","square","prism","pyramid","frustum","cube"].includes(c.kind)){put(c.kind,c.refs,c.value);continue;}
     const p=c.refs[0], [a,b,d,e]=p;
     if(["parallelogram","rectangle","rhombus","square"].includes(c.kind)) {
@@ -110,10 +118,15 @@ export function evaluator(problem:ConstraintProblem) {
         const [o,t,a,b]=refs[0];return [Math.max(0,-dot(unit(sub(a,o)),unit(sub(b,t))))];
       }
       case "pointLineDistance": {const [p]=refs[0],[a,b]=refs[1],d=sub(b,a),distance=norm(cross(sub(p,a),d))/Math.max(norm(d),scale*1e-12);return [(distance-c.value!)/Math.max(1,scale,c.value!)];}
-      case "pointPlaneDistance": {const [p]=refs[0],[a,b,d]=refs[1],n=cross(sub(b,a),sub(d,a)),distance=Math.abs(dot(sub(p,a),n))/Math.max(norm(n),scale*scale*1e-24);return [(distance-c.value!)/Math.max(1,scale,c.value!)];}
+      case "pointPlaneDistance": {
+        const [p]=refs[0],[a,b,d]=refs[1],n=cross(sub(b,a),sub(d,a));
+        const distance=dot(sub(p,a),n)/Math.max(norm(n),scale*scale*1e-24);
+        return [c.value===0?distance/Math.max(1,scale):(Math.abs(distance)-c.value!)/Math.max(1,scale,c.value!)];
+      }
       case "distance":return [(norm(v(refs[0]))-c.value!)/Math.max(c.value!,scale*1e-12)];
       case "equal": {const a=norm(v(refs[0])),b=norm(v(refs[1]));return [(a-b)/Math.max(a,b,scale*1e-12)];}
       case "ratio": {const a=norm(v(refs[0])),b=c.value!*norm(v(refs[1]));return [(a-b)/Math.max(a,b,scale*1e-12)];}
+      case "planePlaneAngle":
       case "lineAngle": {
         const a=dir(refs[0]),b=dir(refs[1]);
         return c.value===0?cross(a,b):[c.value===90?dot(a,b):Math.abs(dot(a,b))-Math.cos(angle)];
@@ -136,9 +149,11 @@ export function evaluator(problem:ConstraintProblem) {
         return (c.kind==="parallel")===same?cross(a,b):[dot(a,b)];
       }
       case "collinear": {const a=v(refs[0]),b=sub(refs[0][2],refs[0][0]);return mul(cross(a,b),1/Math.max(norm(a)*norm(b),scale*scale*1e-24));}
+      case "onLine":
+      case "onRay":
       case "onSegment": {
         const d=v(refs[1]),delta=sub(refs[0][0],refs[1][0]),t=dot(delta,d)/Math.max(1e-24,dot(d,d));
-        return [...mul(cross(unit(d),delta),1/Math.max(norm(d),scale*1e-12)),Math.min(0,t),Math.max(0,t-1)];
+        return [...mul(cross(unit(d),delta),1/Math.max(norm(d),scale*1e-12)),...(c.kind==="onLine"?[]:[Math.min(0,t)]),...(c.kind==="onSegment"?[Math.max(0,t-1)]:[])];
       }
       case "division":return mul(sub(refs[0][0],add(refs[1][0],mul(v(refs[1]),c.value!/(1+c.value!)))),1/scale);
       case "vectorRelation":return mul(refs.reduce((sum,r,i)=>add(sum,mul(v(r),c.coefficients![i])),[0,0,0] as Vec3),1/(scale*Math.max(1,...c.coefficients!.map(Math.abs))));
@@ -188,13 +203,14 @@ export function evaluator(problem:ConstraintProblem) {
     const refs=c.refs.map(r=>r.map(n=>point(x,n))), lengths:number[]=[];
     const line=(r:Vec3[])=>{const length=norm(sub(r[1],r[0]));lengths.push(length/(length+scale*1e-12));};
     const plane=(r:Vec3[])=>{line(r);const a=sub(r[1],r[0]),b=sub(r[2],r[0]);lengths.push(norm(cross(a,b))/Math.max(norm(a)*norm(b),scale*scale*1e-24));};
-    if(["distance","equal","ratio","lineAngle","linePlaneAngle","parallel","perpendicular"].includes(c.kind))
+    if(["distance","equal","ratio","lineAngle","linePlaneAngle","planePlaneAngle","parallel","perpendicular"].includes(c.kind))
       refs.forEach(r=>r.length===2?line(r):plane(r));
+    else if(c.kind==="coplanar")plane(refs[0]);
     else if(c.kind==="pointLineDistance")line(refs[1]);
     else if(c.kind==="pointPlaneDistance")plane(refs[1]);
     else if(c.kind==="vertexAngle"){line([refs[1][0],refs[0][0]]);line([refs[1][0],refs[2][0]]);}
     else if(c.kind==="dihedral"){plane([...refs[0],refs[1][0]]);plane([...refs[0],refs[2][0]]);}
-    else if(c.kind==="onSegment"||c.kind==="division")line(refs[1]);
+    else if(c.kind==="onSegment"||c.kind==="onRay"||c.kind==="onLine"||c.kind==="division")line(refs[1]);
     else if(c.kind==="vectorDot")refs.forEach(line);
     else if(["convexPolygon","congruent","similar","area","concyclic","circumradius"].includes(c.kind))for(const polygon of refs){plane(polygon);polygon.forEach((p,i)=>line([p,polygon[(i+1)%polygon.length]]));}
     else if(c.kind==="cospherical"){const sphere=sphereThrough(refs[0]);lengths.push(sphere.radius/scale);}
@@ -214,6 +230,11 @@ export function evaluator(problem:ConstraintProblem) {
         plane(top);lengths.push(t,Math.abs(1-t));
       }
     }
+    else if(c.kind==="quadrilateral"||c.kind==="trapezoid"){
+      const p=refs[0];
+      plane(p);p.forEach((v,i)=>line([v,p[(i+1)%4]]));
+      if(c.kind==="trapezoid")lengths.push(norm(cross(unit(sub(p[3],p[0])),unit(sub(p[2],p[1])))));
+    }
     else if(["parallelogram","rectangle","rhombus","square","cube"].includes(c.kind)) {
       const p=refs[0];plane([p[0],p[1],p[3]]);
       if(c.kind==="cube") {
@@ -230,8 +251,8 @@ export function evaluator(problem:ConstraintProblem) {
   const crossedBase=(c:Condition,x:number[]):boolean=>{
     if(c.kind==="congruent"||c.kind==="similar")return c.refs.some(refs=>crossedBase({...c,kind:"convexPolygon",refs:[refs]},x));
     if(c.kind==="volume")return crossedBase({...c,kind:c.solid!,solid:undefined},x);
-    if(!["prism","pyramid","frustum","regularPolygon","convexPolygon","area"].includes(c.kind))return false;
-    const names=c.refs[0],base=c.kind==="pyramid"?names.slice(1):["regularPolygon","convexPolygon","area"].includes(c.kind)?names:names.slice(0,names.length/2),ps=base.map(n=>point(x,n)),n=ps.length;
+    if(!["prism","pyramid","frustum","regularPolygon","convexPolygon","area","quadrilateral","trapezoid"].includes(c.kind))return false;
+    const names=c.refs[0],base=c.kind==="pyramid"?names.slice(1):["regularPolygon","convexPolygon","area","quadrilateral","trapezoid"].includes(c.kind)?names:names.slice(0,names.length/2),ps=base.map(n=>point(x,n)),n=ps.length;
     const normal=unit(cross(sub(ps[1],ps[0]),sub(ps[2],ps[0]))),tolerance=scale*1e-8;
     for(let i=0;i<n;i++)for(let j=i+1;j<n;j++) {
       if(norm(sub(ps[i],ps[j]))<=tolerance)return true;

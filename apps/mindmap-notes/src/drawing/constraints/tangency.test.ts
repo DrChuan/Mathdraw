@@ -67,7 +67,7 @@ describe('circle creation keeps unknown coefficients distinct from constants',()
   expect(tangencySources('l， m,l, A B','c')).toEqual(['tangent(l,c)','tangent(m,c)','tangent(A B,c)']);
  });
  it.each(['','1'])('solves the ellipse and tangent circle together with radius %s',(radius)=>{
-  const source='椭圆 c x 参数 a,b,c_1,e\nF_1=Focus(c,1)\nF_2=Focus(c,2)\nP=(?,?)\nonCurve(P,c)\nPF_1=3PF_2\nl1=Line(P,F_1)\nL2=Line(P,F_2)',base=setup(source),circle=unknownCircleSource(base.planar.document,'c1','','',radius,['l1','L2','F_1 F_2']),p=setup(`${source}\n${circle}`),e=planarEvaluator(p);
+  const source='椭圆 c x 参数 a,b,c_1,e\nF_1=Focus(c,1)\nF_2=Focus(c,2)\nP=(?,?)\nonCurve(P,c)\nPF_1=3PF_2\nl1=Line(P,F_1)\nL2=Line(P,F_2)',base=setup(source),circle=unknownCircleSource(base.planar.document,'c2','','',radius,['l1','L2','F_1 F_2']),p=setup(`${source}\n${circle}`),e=planarEvaluator(p);
   const result=solveConstraints({id:1,problem:p,budget:2000});
   expect(result.branches.length,JSON.stringify(result.diagnostics)).toBeGreaterThan(0);
   expect(result.branches.some(b=>Math.abs(b.positions.P[1])>1e-5)).toBe(true);

@@ -18,16 +18,16 @@ export function AngleMeasurementControls({label,change,error}:{label:DrawingLabe
 }
 const limitKeys = ["xMin", "xMax", "yMin", "yMax"] as const;
 export function CurveLimits({curve, change, error}: {
-  curve: DrawingCurve; change: (limits: DrawingCurve["limits"]) => void; error: (s: string) => void;
+  curve: DrawingCurve; change: (limits: DrawingCurve["limits"], sources?:DrawingCurve["limitSources"]) => void; error: (s: string) => void;
 }) {
-  const [draft, setDraft] = useState(() => Object.fromEntries(limitKeys.map(k => [k, curve.limits?.[k]?.toString() ?? ""])));
-  useEffect(() => setDraft(Object.fromEntries(limitKeys.map(k => [k, curve.limits?.[k]?.toString() ?? ""]))), [JSON.stringify(curve.limits)]);
+  const [draft, setDraft] = useState(() => Object.fromEntries(limitKeys.map(k => [k, curve.limitSources?.[k] ?? curve.limits?.[k]?.toString() ?? ""])));
+  useEffect(() => setDraft(Object.fromEntries(limitKeys.map(k => [k, curve.limitSources?.[k] ?? curve.limits?.[k]?.toString() ?? ""]))), [JSON.stringify(curve.limits), JSON.stringify(curve.limitSources)]);
   const apply = () => {
     try {
       const limits = Object.fromEntries(limitKeys.filter(k => draft[k].trim()).map(k => [k, scalar(draft[k])])) as NonNullable<DrawingCurve["limits"]>;
       if ((limits.xMin !== undefined && limits.xMax !== undefined && limits.xMin >= limits.xMax) ||
           (limits.yMin !== undefined && limits.yMax !== undefined && limits.yMin >= limits.yMax)) throw new Error("范围下限必须小于上限");
-      change(Object.keys(limits).length ? limits : undefined);
+      change(Object.keys(limits).length ? limits : undefined, Object.fromEntries(limitKeys.filter(k=>k in limits).map(k=>[k,draft[k].trim()])));
     } catch(e) { error((e as Error).message); }
   };
   return <div className="curve-limits"><h3>曲线取值范围</h3>
@@ -43,17 +43,19 @@ export function NumberField({
   value,
   change,
   error,
+  source,
 }: {
   label: string;
   value: number;
-  change: (n: number) => void;
+  source?: string;
+  change: (n: number, source?:string) => void;
   error: (s: string) => void;
 }) {
-  const [text, setText] = useState(String(value)),
+  const [text, setText] = useState(source??String(value)),
     focus = useRef(false);
   useEffect(() => {
-    if (!focus.current) setText(String(Number(value.toFixed(6))));
-  }, [value]);
+    if (!focus.current) setText(source??String(Number(value.toFixed(6))));
+  }, [value,source]);
   return (
     <label className="draw-number">
       <span>{label}</span>
@@ -67,17 +69,17 @@ export function NumberField({
         onBlur={() => {
           focus.current = false;
           try {
-            change(scalar(text));
+            if (text.trim() !== (source??String(Number(value.toFixed(6)))) && text.trim()!==String(value)) change(scalar(text),text.trim());
           } catch (e) {
             error((e as Error).message);
-            setText(String(value));
+            setText(source??String(value));
           }
         }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
           if (e.key === "Enter") e.currentTarget.blur();
           if (e.key === "Escape") {
-            setText(String(value));
+            setText(source??String(value));
             e.currentTarget.blur();
           }
         }}

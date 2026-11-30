@@ -7,7 +7,7 @@ import { curveFunction } from "./constructions";
 import { implicitConicLocus } from "./implicitLocus";
 import { conicCoefficients } from "./conics";
 import { rationalConicLocus,simplifyLocusExpression,compactLocusParameter,rationalExpression } from "./locusAlgebra";
-import { withinCurve } from "./parametric";
+import { nearestParameter,withinCurve } from "./parametric";
 
 type Coordinates=[string,string,string];
 const num=(p:Vec3):Coordinates=>p.map(v=>`(${v})`) as Coordinates;
@@ -156,11 +156,12 @@ function composeExactLocus(doc:DrawingDocument,driver:string,follower:string,pla
           const r=o.relation,pl=doc.planes.find(p=>p.id===r.planeId)!,normal=num([pl.u[1]*pl.v[2]-pl.u[2]*pl.v[1],pl.u[2]*pl.v[0]-pl.u[0]*pl.v[2],pl.u[0]*pl.v[1]-pl.u[1]*pl.v[0]]);
           if(r.type==="bisector") {
             const a=pos(o.points[0]),b=pos(o.points[1]),center=scaled(plus(a,b),"0.5");
-            result=[center,plus(center,vectorProduct(normal,minus(b,a)))];
+            const d=vectorProduct(normal,minus(b,a));result=[center,plus(center,scaled(d,`1/sqrt(${scalarProduct(d,d)})`))];
           } else {
             const ref=line(r.reference!),a=pos(o.points[0]);let d=minus(ref[1],ref[0]);
             if(r.type==="perpendicular")d=vectorProduct(normal,d);
-            result=[a,plus(a,d)];
+            if(doc.dimension!=='2d')throw Error();
+            result=[a,plus(a,scaled(d,`1/sqrt(${scalarProduct(d,d)})`))];
           }
         }
       } else if(!o&&g.edges.some(e=>e.id===id)) {
@@ -209,7 +210,7 @@ function composeExactLocus(doc:DrawingDocument,driver:string,follower:string,pla
       const o=doc.objects.find(o=>o.id===id);if(o?.kind!=="point")throw Error();const c=o.construction;
       if(c.type==="alias")return pos(c.point);
       if(c.type==="onPath"&&!g.curves.has(c.path)) {
-        const source=doc.objects.find(o=>o.id===c.path);if(source&&(source.kind==="line"||source.kind==="segment"||source.kind==="vector")&&source.relation)throw Error();
+        
         const [a,b]=line(c.path),field=o.parameters?.fields["construction.parameter"];
         let t=typeof field==="string"?substitute(field,o):String(c.parameter);
         const ref=g.objects.get(c.path);
@@ -241,6 +242,15 @@ function composeExactLocus(doc:DrawingDocument,driver:string,follower:string,pla
         const center=plus(a,scaled(plus(scaled(vectorProduct(v,n),scalarProduct(u,u)),scaled(vectorProduct(n,u),scalarProduct(v,v))),`1/(${den})`));
         return c.center==="orthocenter"?minus(plus(plus(a,b),d),scaled(center,"2")):center;
       }
+      if(c.type==='projection'&&c.target.type!=='plane'){
+        const [a,b]=c.target.type==='points'?c.target.points.map(pos):line(c.target.id),d=minus(b,a),p=pos(c.point);
+        return plus(a,scaled(d,`(${scalarProduct(minus(p,a),d)})/(${scalarProduct(d,d)})`));
+      }
+      if(c.type==='angleDirection'){
+        const [a,b,d]=c.points.map(pos),u=minus(a,b),v=minus(d,b);
+        const direction=plus(scaled(u,`1/sqrt(${scalarProduct(u,u)})`),scaled(v,`1/sqrt(${scalarProduct(v,v)})`));
+        return plus(b,scaled(direction,`1/sqrt(${scalarProduct(direction,direction)})`));
+      }
       if(c.type==="reflection") {
         const [a,b]=line(c.axis),d=minus(b,a),p=pos(c.point),t=simple(`(${scalarProduct(minus(p,a),d)})/(${scalarProduct(d,d)})`);
         return minus(scaled(plus(a,scaled(d,t)),"2"),p);
@@ -264,26 +274,53 @@ export function sampleLocus(doc:DrawingDocument,driver:string,follower:string,pl
   if(!base.objects.some(o=>o.kind==="curve"&&o.derived?.type==="locus"))base={...base,objects:base.objects.map(o=>o.kind==="point"&&o.id!==driver&&!dependsOn(base,o.id,driver)&&initial.points.has(o.id)
     ?{...o,construction:{type:"free" as const,position:initial.points.get(o.id)!.p},parameters:undefined}:o)};
   const flush=()=>{if(current.length>1)paths.push(current);current=[];};
-  for(let i=0;i<=192;i++) {
+  let lastError='';
+  const evaluateAt=(t:number):Vec2|null=>{
     if(performance.now()-start>budgetMs)throw new Error("轨迹计算超时，请缩小扫描区间或简化依赖构造");
-    const t=min+(max-min)*i/192;let construction:DrawingPoint["construction"];
+    let construction:DrawingPoint["construction"];
     if(c.type==="onAxis"||c.type==="onPath")construction={...c,parameter:t};
     else if(c.type==="curveCoordinate")construction={...c,value:t};else throw Error("主动点没有扫描路径");
     if(construction.type==="onPath"&&conicAst&&path){
       const uv:Vec2=[evaluate(conicAst.x,{t}),evaluate(conicAst.y,{t})];
-      if(!withinCurve(path,uv)||path.followView===false&&(uv[0]<path.range[0]||uv[0]>path.range[1]||uv[1]<path.range[2]||uv[1]>path.range[3])){flush();continue;}
-      construction={type:"free",position:fromPlane(doc.planes.find(p=>p.id===path.planeId)!,...uv)};
+      if(!withinCurve(path,uv)||path.followView===false&&(uv[0]<path.range[0]||uv[0]>path.range[1]||uv[1]<path.range[2]||uv[1]>path.range[3])){return null;}
+      construction={type:"free",position:fromPlane(path.frame??doc.planes.find(p=>p.id===path.planeId)!,...uv)};
     }
     else if(construction.type==="onPath"&&center&&path){const fn=curveFunction(path),r=Math.sqrt(-fn(...center)/(fn(center[0]+1,center[1])-fn(...center)));construction={...construction,seed:[center[0]+r*Math.cos(t),center[1]+r*Math.sin(t)]};}
     try {
       const g=resolveLocusGeometry({...base,objects:base.objects.map(o=>o.id===driver?{...original,construction,parameters:undefined}:o)}),p=g.points.get(follower)?.p;
-      if(!p) {flush();continue;} const q=toPlane(plane,p);
-      if(!q.every(Number.isFinite)||Math.max(...q.map(Math.abs))>1e6){flush();continue;}
-      if(current.length>1){const previous=current[current.length-1],before=current[current.length-2],step=Math.hypot(q[0]-previous[0],q[1]-previous[1]),old=Math.hypot(previous[0]-before[0],previous[1]-before[1]);if(step>Math.max(2,old*15))flush();}
-      current.push(q);
-    }catch {flush();}
+      if(!p) {return null;} const q=toPlane(plane,p);
+      if(!q.every(Number.isFinite)||Math.max(...q.map(Math.abs))>1e6){return null;}
+      return q;
+    }catch(error) {lastError=(error as Error).message;return null;}
+  };
+  const samples=new Map<number,Vec2|null>();
+  const sample=(t:number)=>{if(!samples.has(t))samples.set(t,evaluateAt(t));return samples.get(t)!;};
+  for(let i=0;i<=192;i++)sample(min+(max-min)*i/192);
+  // A narrow valid interval may lie entirely between the uniform grid points.
+  // Preserve the current valid construction as a seed and approach both sides.
+  let anchor=c.type==='onPath'||c.type==='onAxis'?c.parameter:c.type==='curveCoordinate'?c.value:NaN;
+  if(conic&&path&&initial.points.has(driver)){
+    const frame=path.frame??doc.planes.find(p=>p.id===path.planeId)!;
+    anchor=nearestParameter({...path,parametric:conic},toPlane(frame,initial.points.get(driver)!.p));
   }
-  flush();if(!paths.length)throw new Error("当前扫描区间内没有有效轨迹，请检查从动点是否失效，或调整主动点的扫描范围");return paths;
+  if(anchor>=min&&anchor<=max){
+    sample(anchor);
+    for(let k=1;k<=18;k++)for(const sign of [-1,1]){
+      const t=anchor+sign*(max-min)/2**k;if(t>min&&t<max)sample(t);
+    }
+  }
+  const grid=[...samples.keys()].sort((a,b)=>a-b);
+  const refine=(a:number,b:number,depth:number)=>{
+    if(!depth||!!sample(a)===!!sample(b))return;
+    const mid=(a+b)/2;sample(mid);refine(a,mid,depth-1);refine(mid,b,depth-1);
+  };
+  for(let i=1;i<grid.length;i++)refine(grid[i-1],grid[i],10);
+  for(const [,q] of [...samples].sort(([a],[b])=>a-b)){
+    if(!q){flush();continue;}
+    if(current.length>1){const previous=current.at(-1)!,before=current.at(-2)!,step=Math.hypot(q[0]-previous[0],q[1]-previous[1]),old=Math.hypot(previous[0]-before[0],previous[1]-before[1]);if(step>Math.max(2,old*15))flush();}
+    current.push(q);
+  }
+  flush();if(!paths.length)throw new Error(lastError?`当前扫描区间内没有有效轨迹：${lastError}`:"当前扫描区间内没有有效轨迹，请检查从动点是否失效，或调整主动点的扫描范围");return paths;
 }
 
 /** Algebraic elimination only for polynomial coordinates with one affine coordinate. */

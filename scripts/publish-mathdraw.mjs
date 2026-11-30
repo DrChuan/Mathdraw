@@ -5,7 +5,7 @@ import { readFileSync,writeFileSync,statSync,existsSync } from 'node:fs';
 import { resolve,join,basename } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash,createPublicKey,verify } from 'node:crypto';
-const projectRoot=resolve(import.meta.dirname,'..'),workspaceRoot=resolve(projectRoot,'..'),app=join(workspaceRoot,'枝间');
+const projectRoot=resolve(import.meta.dirname,'..'),app=join(projectRoot,'app');
 const version=JSON.parse(readFileSync(join(app,'src-tauri/tauri.conf.json'))).version;
 const dir=resolve(process.argv[2]??join(projectRoot,'产物/releases',version));
 const repo='DrChuan/Mathdraw',tag=`v${version}`;

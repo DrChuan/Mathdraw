@@ -1,10 +1,11 @@
+import {geometryNameSource,primeLabel} from "./geometryNames";
 import { parseExpression } from "./expression";
 type Ast = ReturnType<typeof parseExpression>;
 const functions = new Set(["sin","cos","tan","asin","acos","atan","sqrt","abs","exp","ln","log","log10","floor","ceil","sign","min","max"]);
 /** Concatenated endpoint names such as D_1A_1 must not become D_{1A}_1. */
 export function symbolLatex(name:string):string {
-  return name.replace(/_([0-9]+)([A-Za-z])(?=_)/g,"_{$1}$2")
-    .replace(/([A-Za-z][A-Za-z0-9]*)_([A-Za-z0-9_]+)/g,(_all,base,sub)=>`${base}_{${sub.replace(/_/g,"\\,")}}`);
+  return primeLabel(geometryNameSource(name)).replace(/_([0-9]+)([A-Za-z])(?=_)/g,"_{$1}$2")
+    .replace(/([A-Za-z][A-Za-z0-9]*)_([A-Za-z0-9_]+)/g,(_all,base,sub)=>`${base}_{${sub.replace(/_/g,"\\,")}}`).replace(/′/g,String.fromCharCode(39));
 }
 function latex(ast: Ast, parent = 0): string {
   if (ast.type === "number") {

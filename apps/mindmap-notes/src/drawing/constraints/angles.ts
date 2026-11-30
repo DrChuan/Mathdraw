@@ -1,7 +1,7 @@
 import { scalar } from "../expression";
 import type { ConstraintKind } from "./types";
 
-export const angleKinds:ConstraintKind[]=["lineAngle","vertexAngle","linePlaneAngle","dihedral"];
+export const angleKinds:ConstraintKind[]=["lineAngle","vertexAngle","linePlaneAngle","planePlaneAngle","dihedral"];
 export type AngleMode="degrees"|"radians"|"sin"|"cos"|"tan";
 export function angleDegrees(source:string):number {
   const rad=source.match(/^rad\(([\s\S]*)\)$/i);

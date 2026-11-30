@@ -1,6 +1,10 @@
+import {geometryNameSource,primeLabel} from "./geometryNames";
+import { scalar } from "./expression";
+import { splitArguments } from "./model";
+import { visibleDrawingEdges } from "./visibleEdges";
 import {labelPlacement} from './labelPlacement';
 import { annotationLayout } from "./annotation";
-import { angleMark, defaultAngleRadius } from "./angleMark";
+import { angleMark, defaultAngleRadius, rightAngleMark } from "./angleMark";
 import { exactCoordinates, exactNumber } from "./exactNumber";
 import { mathPreview } from "./mathPreview";
 import type { DrawingDocument, DrawingStyle, Vec2, Vec3 } from "./types";
@@ -34,7 +38,12 @@ export interface ScenePath {
   width: number;
   arrow?: boolean;
 }
+export type AxisLabel = "x"|"y"|"z"|"u"|"v"|"O";
+export const coordinateOffset = (axis: number):Vec2 => axis===1 ? [-20, -5] : [5,18];
+export const axisLabelOffset = (axis: AxisLabel,size=18):Vec2 => axis==="O" ? [-17,19] : [-Math.max(18,size*0.6),Math.max(20,size*0.65)];
 export interface SceneText {
+  coordinateAxis?: number;
+  axisLabel?: AxisLabel;
   literal?: boolean;
   color?: string;
   id: string;
@@ -50,10 +59,17 @@ export interface SceneDot {
   p: Vec2;
   radius: number;
 }
+export type SceneBounds = [left: number, right: number, top: number, bottom: number];
+export interface ScenePointLabel {
+  anchor: Vec2;
+  at: Vec2;
+  bounds: SceneBounds;
+}
 export interface DrawingScene {
   paths: ScenePath[];
   texts: SceneText[];
   dots: SceneDot[];
+  pointLabels: Map<string, ScenePointLabel>;
   bounds: [number, number, number, number];
 }
 // Möller–Trumbore: only intersections strictly in front of the point occlude it.
@@ -179,6 +195,7 @@ export function sceneFor(
       paths: [],
       texts: [],
       dots: [],
+      pointLabels: new Map(),
       bounds: [0, 0, 0, 0],
     },
     resolved = resolveGeometry(doc),
@@ -227,12 +244,12 @@ export function sceneFor(
       }),
     );
   };
-  for (const edge of resolved.edges) {
+  for (const edge of visibleDrawingEdges(doc, resolved)) {
     if(axisReference(edge.owner)) continue;
     const o = objects.get(edge.owner)!,
       a = resolved.points.get(edge.a),
       b = resolved.points.get(edge.b);
-    if (o.hidden || constraintHidden(objects,o) || !a || !b || resolved.errors.has(edge.owner)) continue;
+    if (!o || !a || !b) continue;
     if (o.kind === "line") {
       const u = sub(b.p, a.p),
         pa = project(a.p, doc),
@@ -323,6 +340,7 @@ export function sceneFor(
     const plane = obj.frame??doc.planes.find((p) => p.id === obj.planeId)!;
     for (const path of result.paths) {
       if (doc.dimension === "3d" && visibleMeshes.length) {
+        const start = scene.paths.length;
         for (let i = 1; i < path.length; i++)
           line(
             obj.id,
@@ -331,6 +349,20 @@ export function sceneFor(
             fromPlane(plane, ...path[i]),
             obj.style,
           );
+        // Keep each visibility run in one SVG path. Restarting the dash pattern
+        // on every short sampling chord makes a hidden arc look solid.
+        const segments = scene.paths.splice(start);
+        let previous: ScenePath | undefined;
+        for (const segment of segments) {
+          const end = previous?.points.at(-1), first = segment.points[0];
+          if (previous && previous.dashed === segment.dashed && end &&
+              Math.hypot(end[0] - first[0], end[1] - first[1]) < 1e-6) {
+            previous.points.push(...segment.points.slice(1));
+          } else {
+            scene.paths.push(segment);
+            previous = segment;
+          }
+        }
       } else
         scene.paths.push({
           id: obj.id,
@@ -353,10 +385,11 @@ export function sceneFor(
         line(obj.id,obj.id,world(path[i-1],set.placement),world(path[i],set.placement),obj.style,false,true,true);
     }
   }
-  const mathLabel=(id:string,owner:string,p:Vec2,source:string,fontSize:number,italic:boolean)=>{
+  const mathLabel=(id:string,owner:string,p:Vec2,source:string,fontSize:number,italic:boolean,coordinateAxis?:number)=>{
     const box=annotationLayout(source,fontSize,italic);
-    box.glyphs.forEach((g,i)=>scene.texts.push({id:`${id}:glyph:${i}`,owner,p:[p[0]+g.x,p[1]+g.y],text:g.text,fontSize:g.size,italic:g.italic,literal:true}));
+    box.glyphs.forEach((g,i)=>scene.texts.push({id:`${id}:glyph:${i}`,owner,p:[p[0]+g.x,p[1]+g.y],text:g.text,fontSize:g.size,italic:g.italic,literal:true,coordinateAxis}));
     box.lines.forEach((line,i)=>scene.paths.push({id:`${id}:rule:${i}`,owner,points:line.map(([x,y])=>[p[0]+x,p[1]+y]),dashed:false,width:doc.lineWidth??1.25}));
+    return box;
   };
   const placeLabel=labelPlacement([...resolved.points.values()].filter(p=>!p.object?.hidden).map(p=>screen(p.p)),scene.paths);
   for (const point of resolved.points.values()) {
@@ -377,12 +410,17 @@ export function sceneFor(
             ),
           ]
         : point.p;
-    const name = obj.showName ? obj.name : "";
-    const at:Vec2=placeLabel(p,name+(obj.coordinates==='full'?'(00,00)':''),obj.style.fontSize,obj.labelOffset);
+    const name = obj.showName ? (obj.name===obj.symbol ? geometryNameSource(obj.name) : obj.name) : "";
+    const at:Vec2=placeLabel(p,name+(obj.coordinates==='full'?'(00,00)':''),obj.style.fontSize,obj.labelOffset,obj.labelOffsetFixed);
     if(obj.coordinates==="full") {
       const coord=exactCoordinates(doc.dimension==="2d"?point.p.slice(0,2):labelCoordinates);
-      mathLabel(`${point.id}:label`,point.id,at,`${name}$${coord.approximate?"\\approx":""}${mathPreview(coord.source)}$`,obj.style.fontSize,obj.style.italic);
-    } else if(name)scene.texts.push({id:`${point.id}:label`,owner:point.id,p:at,text:name,fontSize:obj.style.fontSize,italic:obj.style.italic});
+      const box=mathLabel(`${point.id}:label`,point.id,at,`${name}$${coord.approximate?"\\approx":""}${mathPreview(coord.source)}$`,obj.style.fontSize,obj.style.italic);
+      scene.pointLabels.set(point.id,{anchor:p,at,bounds:[0,box.width,-box.up,box.down]});
+    } else if(name) {
+      const text={id:`${point.id}:label`,owner:point.id,p:at,text:name,fontSize:obj.style.fontSize,italic:obj.style.italic};
+      scene.texts.push(text);
+      scene.pointLabels.set(point.id,{anchor:p,at,bounds:textBounds(text)});
+    }
     if (obj.coordinates === "axes") {
       const plane = doc.planes.find((p) => p.id === doc.view.planeId)!,
         local = sub(point.p, plane.origin),
@@ -403,20 +441,38 @@ export function sceneFor(
           ? dirs.map((dir, i) => add(origin, mul(dir, coordinates[i])))
           : [fromPlane(plane, u, 0), fromPlane(plane, 0, v)];
       ps.forEach((axis, i) => {
+        if (obj.coordinateAxes?.[i]===false) return;
         scene.paths.push({
-          id: `${point.id}:projection`,
+          id: `${point.id}:projection:${i}`,
           owner: point.id,
           points: [p, screen(axis)],
           dashed: true,
           width: doc.lineWidth ?? 1.25,
         });
         const q = screen(axis);
-        const value=exactNumber(doc.view.mode==="space"?coordinates[i]:i===0?u:v);
-        mathLabel(`${point.id}:coord:${i}`,point.id,[q[0]+5,q[1]+18],`$${value.approximate?"\\approx":""}${mathPreview(value.source)}$`,obj.style.fontSize,false);
+        const coordinate=doc.view.mode==="space"?coordinates[i]:i===0?u:v;
+        let value=exactNumber(coordinate);
+        if (obj.construction.type==="free" && obj.literalSource?.startsWith("(")) {
+          try {
+            const source=splitArguments(obj.literalSource.slice(1,-1))[i];
+            if (source && Math.abs(scalar(source)-coordinate)<1e-10) value={source,approximate:false};
+          } catch { /* The resolved coordinate is still available. */ }
+        }
+        const offset=obj.coordinateOffsets?.[i] ?? coordinateOffset(i);
+        const text=value.approximate ? `\\approx ${(Math.abs(coordinate)<0.005?0:coordinate).toFixed(2)}` : mathPreview(value.source);
+        mathLabel(`${point.id}:coord:${i}`,point.id,[q[0]+offset[0],q[1]+offset[1]],`$${text}$`,obj.style.fontSize,false,i);
       });
     }
   }
   for (const o of objects.values()) if(o.kind === "label" && !o.hidden && !resolved.errors.has(o.id)) {
+    if(o.measurement?.rightAngle){
+      const points=o.measurement.references.map(id=>resolved.points.get(id)?.p);
+      if(o.style.line!=="hidden"&&points.every((p):p is Vec3=>!!p)){
+        const mark=rightAngleMark(points[0],points[1],points[2],(o.measurement.arcRadius??14)/doc.view.scale);
+        if(mark)scene.paths.push({id:`${o.id}:right-angle`,owner:o.id,points:mark.map(screen),dashed:o.style.line==="dashed",width:doc.lineWidth??1.25});
+      }
+      continue;
+    }
     if(o.measurement?.type==="angle"&&o.style.line!=="hidden") {
       const m=o.measurement,ps=m.references.map(id=>resolved.points.get(id)?.p),plane=doc.planes.find(p=>p.id===m.planeId);
       if(ps.every((p):p is Vec3=>!!p)&&plane) {
@@ -476,27 +532,31 @@ export function sceneFor(
         const parameter = (p: Vec2) => ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2;
         line(id, id, lerp(worldA, worldB, parameter(clipped[0])),
           lerp(worldA, worldB, parameter(clipped[1])), defaultStyle(), true, true, true);
+        const name=axis.name as AxisLabel;
+        const offset=doc.axisLabelOffsets?.[name] ?? axisLabelOffset(name,doc.axisFontSize);
         scene.texts.push({
+          axisLabel:name,
           id: `axis:${axis.name}`,
           owner: "axis",
-          p: [clipped[1][0] - 18, clipped[1][1] + 20],
+          p: [clipped[1][0] + offset[0], clipped[1][1] + offset[1]],
           text: axis.name,
-          fontSize: 18,
+          fontSize: doc.axisFontSize ?? 18,
           italic: true,
         });
       }
     }
     const origin = screen(doc.view.mode === "space" ? origin3 : plane.origin);
     const originObject = doc.objects.find(o => o.kind === "point" && o.construction.type === "origin");
-    const offset = originObject?.kind === "point" ? originObject.labelOffset : [-17,19];
-    if (!originObject&&!doc.coordinateOriginId) scene.texts.push({
-      id: "axis:O",
-      owner: "axis",
-      p: [origin[0] + offset[0], origin[1] + offset[1]],
-      text: "O",
-      fontSize: 18,
-      italic: true,
-    });
+    const offset = doc.axisLabelOffsets?.O ?? axisLabelOffset("O");
+    if (!originObject&&!doc.coordinateOriginId) {
+      const text: SceneText = {
+        id: "axis:O", axisLabel: "O", owner: "axis",
+        p: [origin[0] + offset[0], origin[1] + offset[1]],
+        text: "O", fontSize: doc.axisFontSize ?? 18, italic: true,
+      };
+      scene.texts.push(text);
+      scene.pointLabels.set(text.id,{anchor:origin,at:text.p,bounds:textBounds(text)});
+    }
   }
   for (const p of scene.paths) p.color = objects.get(p.owner)?.style.color;
   for (const p of scene.dots) p.color = objects.get(p.id)?.style.color;
@@ -526,7 +586,7 @@ export function sceneFor(
     return parts;
   });
   scene.texts = scene.texts.filter(
-    (t) => t.p[0] >= 12 && t.p[0] <= size[0]-12 && t.p[1] >= t.fontSize+8 && t.p[1] <= size[1]-12,
+    (t) => t.p[0] >= 5 && t.p[0] <= size[0]-5 && t.p[1] >= 5 && t.p[1]-t.fontSize <= size[1]-5,
   );
   scene.dots = scene.dots.filter(
     (d) => d.p[0] >= frameBounds[0]+d.radius && d.p[0] <= frameBounds[1]-d.radius && d.p[1] >= frameBounds[2]+d.radius && d.p[1] <= frameBounds[3]-d.radius,
@@ -591,8 +651,9 @@ export interface LabelRun {
   script: "normal" | "sub" | "super";
 }
 export function labelRuns(text: string): LabelRun[] {
+  text=primeLabel(text);
   const runs: LabelRun[] = [];
-  const re = /([_^])(?:\{([^{}]*)\}|([^_^{}]))/g;
+  const re = /([_^])(?:\{([^{}]*)\}|(\d+|[^_^{}]))/g;
   let last = 0;
   for (const m of text.matchAll(re)) {
     if (m.index! > last)
@@ -620,22 +681,49 @@ export function labelTypography(text: string, italic: boolean): (LabelRun & { it
     return result;
   });
 }
+// Glyph bounds relative to the baseline used by the SVG text.
+export function textBounds(text: SceneText): SceneBounds {
+  let width = 0, top = 0, bottom = 0;
+  const runs = text.literal
+    ? [{text: text.text, script: "normal", italic: text.italic}]
+    : labelTypography(text.text, text.italic);
+  for (const run of runs) {
+    const size = text.fontSize * (run.script === "normal" ? 1 : .7);
+    const shift = text.fontSize * (run.script === "super" ? -.4 : run.script === "sub" ? .25 : 0);
+    const box = annotationLayout(run.text, size, run.italic);
+    width += box.width;
+    top = Math.min(top, shift - box.up);
+    bottom = Math.max(bottom, shift + box.down);
+  }
+  return [0, width, top, bottom];
+}
 export const pathData = (points: Vec2[]) =>
   points
     .map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(3)},${p[1].toFixed(3)}`)
     .join(" ");
+export function arrowGeometry(points: Vec2[], width: number) {
+  if (points.length < 2) return;
+  const tip = points.at(-1)!, previous = points.at(-2)!;
+  const dx = tip[0]-previous[0], dy = tip[1]-previous[1];
+  const length = Math.hypot(dx,dy);
+  if (length < 1e-8) return;
+  const ux=dx/length, uy=dy/length;
+  const depth=Math.min(length, 5+1.8*width);
+  const halfWidth=1.6+0.9*width;
+  const base:Vec2=[tip[0]-ux*depth,tip[1]-uy*depth];
+  const left:Vec2=[base[0]-uy*halfWidth,base[1]+ux*halfWidth];
+  const right:Vec2=[base[0]+uy*halfWidth,base[1]-ux*halfWidth];
+  // Stop the shaft inside the arrow base so its end cannot protrude past the tip.
+  const join:Vec2=[base[0]+ux*depth*0.12,base[1]+uy*depth*0.12];
+  return {tip,left,right,join};
+}
 export function arrowData(points: Vec2[], width = 1.25) {
-  if (points.length < 2) return "";
-  const b = points.at(-1)!,
-    a = points.at(-2)!,
-    dx = b[0] - a[0],
-    dy = b[1] - a[1],
-    len = Math.hypot(dx, dy);
-  if (len < 1e-8) return "";
-  const u = dx / len,
-    v = dy / len,
-    s = 6 + width;
-  return `M${b[0]},${b[1]} L${b[0] - u * s - v * s * 0.45},${b[1] - v * s + u * s * 0.45} L${b[0] - u * s * 0.65},${b[1] - v * s * 0.65} L${b[0] - u * s + v * s * 0.45},${b[1] - v * s - u * s * 0.45} Z`;
+  const arrow=arrowGeometry(points,width);
+  return arrow ? `M${arrow.tip.join(",")} L${arrow.left.join(",")} L${arrow.right.join(",")} Z` : "";
+}
+export function shaftData(path: ScenePath) {
+  const arrow=path.arrow && arrowGeometry(path.points,path.width);
+  return pathData(arrow ? [...path.points.slice(0,-1),arrow.join] : path.points);
 }
 const escape = (s: string) =>
   s.replace(
@@ -676,7 +764,7 @@ export function exportSvg(
       : "",
     ...scene.paths.map(
       (p) =>
-        `<path d="${pathData(p.points)}" fill="none" stroke="${p.color ?? "#161b22"}" stroke-width="${p.width}"${p.dashed ? ' stroke-dasharray="5 4"' : ""}/>${p.arrow ? `<path d="${arrowData(p.points, p.width)}" fill="${p.color ?? "#161b22"}" stroke="none"/>` : ""}`,
+        `<path d="${shaftData(p)}" fill="none" ${p.arrow ? 'stroke-linecap="butt"' : ""} stroke="${p.color ?? "#161b22"}" stroke-width="${p.width}"${p.dashed ? ' stroke-dasharray="5 4"' : ""}/>${p.arrow ? `<path d="${arrowData(p.points, p.width)}" fill="${p.color ?? "#161b22"}" stroke="none"/>` : ""}`,
     ),
     ...scene.dots.map(
       (d) =>

@@ -16,7 +16,7 @@ import type { ConstraintProblem, ConstraintResult, Positions, SolutionBranch, So
 
 type Fixed = Map<number,number>;
 const squareSum=(r:number[])=>r.reduce((s,v)=>s+v*v,0);
-function minimize(f:(x:number[])=>number[],start:number[],deadline:number,fixed:Fixed=new Map(),extra?:(x:number[])=>number[]) {
+export function minimize(f:(x:number[])=>number[],start:number[],deadline:number,fixed:Fixed=new Map(),extra?:(x:number[])=>number[]) {
   const variables=start.map((_,i)=>i).filter(i=>!fixed.has(i));
   const unpack=(v:number[])=>{const x=[...start];for(const [i,n] of fixed)x[i]=n;variables.forEach((i,k)=>x[i]=v[k]);return x;};
   const evaluate=(v:number[])=>{const x=unpack(v);return [...f(x),...(extra?.(x)??[])];};

@@ -60,7 +60,7 @@ describe("locus dependency closure and upstream drivers",()=>{
     expect(sampleLocus(base,id(d,'P'),q.id,'xy',-2,2,2000).flat().length).toBeGreaterThan(30);
   });
   for(const command of ['Locus(A,B)','Locus(A,C)','Locus(B,C)'])it(`traces the saved parabola/tangent construction: ${command}`,()=>{
-    const input=normalizeDrawing(JSON.parse(readFileSync(new URL('../../../数学绘图/轨迹.mathdraw.json',import.meta.url),'utf8')));
+    const input=normalizeDrawing(JSON.parse(readFileSync(new URL('../../../轨迹.mathdraw.json',import.meta.url),'utf8')));
     const d=applyDefinition(input,command);validateDrawing(d);
     expect(sampleCurve(trace(d),[-20,20,-20,20]).paths.flat().length).toBeGreaterThan(30);
   });
@@ -78,9 +78,9 @@ describe("exact multilevel coordinate and numeric composition",()=>{
       xy!.forEach((s,i)=>expect(evaluate(parseExpression(s,['t']),{t})).toBeCloseTo(actual[i],6));
     }
   });
-  it("uses numeric fallback for normalized relation lines",()=>{
+  it("composes normalized relation lines exactly",()=>{
     const d=add('c:y=x^2','P=On(c,(1,1))','A=(0,0)','B=(1,0)','l=Line(A,P)','h=Parallel(l,B)','Q=On(h,2)','Locus(P,Q,-2,2)');
-    const c=trace(d);expect(c.locusInput).toBeTruthy();
+    const c=trace(d);expect(c.parametric).toBeTruthy();
     const paths=sampleCurve(c,[-10,10,-10,10],180,2000).paths;
     expect(paths.flat().length).toBeGreaterThan(30);
     for(const [x,y] of paths.flat())expect(Math.hypot(x-1,y)).toBeCloseTo(2,5);
@@ -97,7 +97,35 @@ describe("exact multilevel coordinate and numeric composition",()=>{
     expect(trace(d).locusInput).toBeTruthy();
     const paths=sampleLocus(d,id(d,'P'),id(d,'Q'),'xy',-4,4,2000);
     expect(paths.flat().length).toBeGreaterThan(20);
-    expect(paths.flat().length).toBeLessThan(70);
+    expect(()=>sampleLocus(d,id(d,'P'),id(d,'Q'),'xy',-4,1.9,2000)).toThrow(/没有有效轨迹/);
     for(const [x,y] of paths.flat()){expect(x).toBeCloseTo(2);expect(y).toBeCloseTo(2);}
   });
+});
+
+describe('ordinary construction locus regressions',()=>{
+ for(const source of ['H=ProjectToLine(P,l)','H=ProjectToLine(P,A,B)','H=Reflect(P,l)',
+   'H=Midpoint(P,A)','H=Centroid(A,B,P)','H=Circumcenter(A,B,P)',
+   'H=Orthocenter(A,B,P)','H=Incenter(A,B,P)'])it(`draws ${source} without condition drawing`,()=>{
+  const d=add('c:x^2+y^2=4','P=On(c,(2,0))','A=(-3,1)','B=(3,1)','l=Line(A,B)',source,'Locus(P,H)');
+  const locus=trace(d),result=sampleCurve(locus,[-20,20,-20,20],180,2000);
+  expect(result.error).toBeUndefined();expect(result.paths.flat().length).toBeGreaterThan(30);
+ });
+ it('keeps a long dependency chain of projections, perpendiculars and centers',()=>{
+  const d=add('c:x^2+y^2=4','P=On(c,(2,0))','A=(-3,1)','B=(3,1)',
+   'l=Line(A,P)','H=ProjectToLine(B,l)','M=Midpoint(H,P)','G=Centroid(A,M,B)','Locus(P,G)');
+  const result=sampleCurve(trace(d),[-20,20,-20,20],180,2000);
+  expect(result.error).toBeUndefined();expect(result.paths.flat().length).toBeGreaterThan(30);
+ });
+});
+it('finds a narrow valid interval that the original uniform scan misses',()=>{
+ const d=add('l:y=0','P=On(l,0.12345)','c:(x-0.12345)^2+y^2=0.000001','h=Perpendicular(l,P)','Q=Intersect(h,c,1)','Locus(P,Q,-5,5)');
+ const result=sampleCurve(trace(d),[-1,1,-1,1],180,2000);
+ expect(result.error).toBeUndefined();expect(result.paths.flat().length).toBeGreaterThan(10);
+ for(const [x,y] of result.paths.flat())expect((x-.12345)**2+y*y).toBeCloseTo(.000001,8);
+});
+for(const fixture of ['轨迹-多层依赖.mathdraw.json'])it(`renders the saved ordinary construction ${fixture}`,()=>{
+ const d=normalizeDrawing(JSON.parse(readFileSync(new URL(`../../../examples/${fixture}`,import.meta.url),'utf8')));
+ const curves=[...resolveGeometry(d).curves.values()].filter(c=>c.derived?.type==='locus');
+ expect(curves.length).toBeGreaterThan(0);
+ for(const curve of curves){const result=sampleCurve(curve,[-20,20,-20,20],180,2000);expect(result.error).toBeUndefined();expect(result.paths.flat().length).toBeGreaterThan(30);}
 });

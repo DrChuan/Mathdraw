@@ -8,7 +8,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { prepareCachedNsis, prepareCachedLlvm } from './release-tools.mjs';
 
-const projectRoot=resolve(import.meta.dirname,'..'),workspaceRoot=resolve(projectRoot,'..'),app=join(workspaceRoot,'枝间');
+const projectRoot=resolve(import.meta.dirname,'..'),app=join(projectRoot,'app');
 const cache=join(projectRoot,'.build-cache'),repo='DrChuan/Mathdraw';
 const readJSON=p=>JSON.parse(readFileSync(p,'utf8'));
 const current=readJSON(join(app,'package.json')).version;
@@ -16,7 +16,7 @@ const resume=process.argv.includes('--resume');
 const llvmRoot=join(cache,'llvm/llvm');
 const llvm=existsSync(llvmRoot)?readdirSync(llvmRoot).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})).at(-1):undefined;
 const env={...process.env,PATH:[join(cache,'bin'),...(llvm?[join(llvmRoot,llvm,'bin')]:[]),join(homedir(),'.cargo/bin'),'/opt/homebrew/bin','/usr/local/bin',process.env.PATH??''].join(delimiter)};
-const capture=(command,args)=>execFileSync(command,args,{cwd:workspaceRoot,env,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+const capture=(command,args)=>execFileSync(command,args,{cwd:projectRoot,env,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
 const rl=createInterface({input:process.stdin,output:process.stdout});
 let lock,locked=false;
 const lockPath=join(cache,'mathdraw-release.lock');
@@ -28,7 +28,7 @@ async function run(label,command,args,logName) {
   const fd=openSync(join(dir,logName),'a');
   try {
     await new Promise((ok,fail)=>{
-      const child=spawn(command,args,{cwd:workspaceRoot,env,stdio:['ignore',fd,fd]});
+      const child=spawn(command,args,{cwd:projectRoot,env,stdio:['ignore',fd,fd]});
       child.once('error',fail);
       child.once('exit',(code,signal)=>code===0?ok():fail(new Error(`${label}失败（${signal??code}），请查看 ${join(dir,logName)}`)));
     });
@@ -110,7 +110,7 @@ try {
     const targets=capture('rustup',['target','list','--installed']);
     for(const target of ['aarch64-apple-darwin','x86_64-apple-darwin','x86_64-pc-windows-msvc'])
       if(!targets.split('\n').includes(target))throw new Error(`缺少 Rust 目标 ${target}，请先运行 rustup target add ${target}`);
-    if(!existsSync(join(app,'node_modules/.bin/tauri')))throw new Error('请先在“枝间”项目中安装前端依赖');
+    if(!existsSync(join(app,'node_modules/.bin/tauri')))throw new Error('请先在 MathDraw 的 app 目录中安装前端依赖');
     const key=env.TAURI_SIGNING_PRIVATE_KEY??join(cache,'signing/mathdraw.key');
     if(!existsSync(key))throw new Error(`找不到更新签名密钥文件：${key}。不能重新生成密钥替代，否则旧版无法更新。`);
     env.TAURI_SIGNING_PRIVATE_KEY=key;

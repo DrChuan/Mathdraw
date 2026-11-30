@@ -1,0 +1,476 @@
+{
+  "schemaVersion": 4,
+  "type": "mindgrove-mathdraw",
+  "id": "261a9db9-7b7c-491e-86bd-c03be8f2fb65",
+  "title": "未命名绘图",
+  "dimension": "3d",
+  "objects": [
+    {
+      "id": "10f463f3-98f8-4108-abfb-8ed2c1bae861",
+      "name": "O",
+      "symbol": "O",
+      "kind": "point",
+      "construction": {
+        "type": "origin"
+      },
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "showName": true,
+      "dot": "auto",
+      "coordinates": "none",
+      "labelOffset": [
+        -17,
+        19
+      ],
+      "hidden": true
+    },
+    {
+      "id": "01f414d6-6050-4651-b0a3-2c58b646ece8",
+      "name": "P",
+      "kind": "point",
+      "construction": {
+        "type": "free",
+        "position": [
+          0.839267664997777,
+          0.1365923522795105,
+          2.8922353558058584
+        ]
+      },
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "showName": true,
+      "coordinates": "none",
+      "labelOffset": [
+        9,
+        -10
+      ],
+      "symbol": "P",
+      "hybridAxes": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": "3db28c4e-a350-416f-8f2e-5e77c63eca29",
+      "name": "A",
+      "kind": "point",
+      "construction": {
+        "type": "free",
+        "position": [
+          1.6143525084089505,
+          0.43322159221015233,
+          0.3313075479137201
+        ]
+      },
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "showName": true,
+      "coordinates": "none",
+      "labelOffset": [
+        9,
+        -10
+      ],
+      "symbol": "A",
+      "hybridAxes": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": "26eb3782-98eb-442d-931c-49193b2f8740",
+      "name": "B",
+      "kind": "point",
+      "construction": {
+        "type": "free",
+        "position": [
+          -1.5819274452014864,
+          -1.7374851061057042,
+          -0.8875004329137673
+        ]
+      },
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "showName": true,
+      "coordinates": "none",
+      "labelOffset": [
+        9,
+        -10
+      ],
+      "symbol": "B",
+      "hybridAxes": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": "3ad95566-82bd-47b8-8928-301b6d8c66f5",
+      "name": "C",
+      "kind": "point",
+      "construction": {
+        "type": "free",
+        "position": [
+          -1.4445189656563888,
+          0.7225173750842043,
+          -0.5609740880970217
+        ]
+      },
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "showName": true,
+      "coordinates": "none",
+      "labelOffset": [
+        9,
+        -10
+      ],
+      "symbol": "C",
+      "hybridAxes": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": "6d102684-b15b-4021-ba56-1267ddbe0907",
+      "name": "条件面",
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "kind": "polygon",
+      "points": [
+        "3db28c4e-a350-416f-8f2e-5e77c63eca29",
+        "26eb3782-98eb-442d-931c-49193b2f8740",
+        "3ad95566-82bd-47b8-8928-301b6d8c66f5"
+      ],
+      "hybridShape": "4d87078e-be74-4989-a32d-610617ebc7d8:face:0",
+      "body": "4b69aab9-4102-477b-b793-261ab4ded2e3",
+      "symbol": "p"
+    },
+    {
+      "id": "11cd7e28-4919-4cbe-be9f-2b197e933c92",
+      "name": "条件面",
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "kind": "polygon",
+      "points": [
+        "01f414d6-6050-4651-b0a3-2c58b646ece8",
+        "3db28c4e-a350-416f-8f2e-5e77c63eca29",
+        "26eb3782-98eb-442d-931c-49193b2f8740"
+      ],
+      "hybridShape": "4d87078e-be74-4989-a32d-610617ebc7d8:face:1",
+      "body": "4b69aab9-4102-477b-b793-261ab4ded2e3",
+      "symbol": "p_1"
+    },
+    {
+      "id": "b0b11e60-309a-40b0-8091-b5d7854c845e",
+      "name": "条件面",
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "kind": "polygon",
+      "points": [
+        "01f414d6-6050-4651-b0a3-2c58b646ece8",
+        "26eb3782-98eb-442d-931c-49193b2f8740",
+        "3ad95566-82bd-47b8-8928-301b6d8c66f5"
+      ],
+      "hybridShape": "4d87078e-be74-4989-a32d-610617ebc7d8:face:2",
+      "body": "4b69aab9-4102-477b-b793-261ab4ded2e3",
+      "symbol": "p_2"
+    },
+    {
+      "id": "3fc7f498-fe58-4463-b441-f334f571ffa0",
+      "name": "条件面",
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "kind": "polygon",
+      "points": [
+        "01f414d6-6050-4651-b0a3-2c58b646ece8",
+        "3ad95566-82bd-47b8-8928-301b6d8c66f5",
+        "3db28c4e-a350-416f-8f2e-5e77c63eca29"
+      ],
+      "hybridShape": "4d87078e-be74-4989-a32d-610617ebc7d8:face:3",
+      "body": "4b69aab9-4102-477b-b793-261ab4ded2e3",
+      "symbol": "p_3"
+    },
+    {
+      "id": "4b69aab9-4102-477b-b793-261ab4ded2e3",
+      "name": "多面体 S",
+      "symbol": "S",
+      "kind": "solid",
+      "shape": "prism",
+      "construction": {
+        "type": "faces",
+        "faces": [
+          "6d102684-b15b-4021-ba56-1267ddbe0907",
+          "11cd7e28-4919-4cbe-be9f-2b197e933c92",
+          "b0b11e60-309a-40b0-8091-b5d7854c845e",
+          "3fc7f498-fe58-4463-b441-f334f571ffa0"
+        ]
+      },
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "width": 1,
+      "depth": 1,
+      "height": 1,
+      "radius": 1,
+      "topRadius": 0,
+      "sides": 4,
+      "basis": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          -1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "71e85923-30ff-409d-9adf-9009771187de",
+      "kind": "curve",
+      "name": "圆",
+      "planeId": "xy",
+      "equation": "x^2+y^2=1",
+      "autoFoci": true,
+      "range": [
+        -5,
+        5,
+        -5,
+        5
+      ],
+      "followView": true,
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true,
+        "color": "#161b22"
+      },
+      "circle": {
+        "type": "threePoint",
+        "points": [
+          "3db28c4e-a350-416f-8f2e-5e77c63eca29",
+          "3ad95566-82bd-47b8-8928-301b6d8c66f5",
+          "26eb3782-98eb-442d-931c-49193b2f8740"
+        ]
+      },
+      "symbol": "C_1",
+      "hidden": false
+    },
+    {
+      "id": "71e85923-30ff-409d-9adf-9009771187de-center",
+      "name": "C_2",
+      "kind": "point",
+      "construction": {
+        "type": "curveCenter",
+        "curve": "71e85923-30ff-409d-9adf-9009771187de"
+      },
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "showName": true,
+      "coordinates": "none",
+      "labelOffset": [
+        9,
+        -10
+      ],
+      "symbol": "C_2",
+      "hidden": true
+    }
+  ],
+  "planes": [
+    {
+      "id": "xy",
+      "name": "z=0",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "u": [
+        1,
+        0,
+        0
+      ],
+      "v": [
+        0,
+        -1,
+        0
+      ]
+    }
+  ],
+  "edgeStyles": {},
+  "view": {
+    "mode": "space",
+    "planeId": "xy",
+    "angle": 136,
+    "projection": "orthographic",
+    "scale": 87.3123346097533,
+    "center": [
+      2.1129143864789963,
+      -0.6761005687804604
+    ],
+    "axes": false,
+    "grid": false,
+    "pitch": 0,
+    "camera": {
+      "origin": [
+        1.6143525084089505,
+        0.43322159221015233,
+        0.3313075479137201
+      ],
+      "x": [
+        -0.7889364381614444,
+        -0.5357946224103581,
+        -0.3008378618745908
+      ],
+      "y": [
+        0.5428473882536321,
+        -0.8371277735078019,
+        0.06733352722144245
+      ],
+      "z": [
+        -0.2879166712910941,
+        -0.11018717447149703,
+        0.9512953153330692
+      ]
+    }
+  },
+  "output": {
+    "width": 1600,
+    "background": "transparent",
+    "crop": "content",
+    "bounds": [
+      -5,
+      5,
+      -4,
+      4
+    ]
+  },
+  "hybrid": {
+    "active": true,
+    "conditions": [
+      {
+        "id": "4d87078e-be74-4989-a32d-610617ebc7d8",
+        "source": "三棱锥 P-A B C",
+        "enabled": true,
+        "canonical": "pyramid(P, A, B, C)",
+        "points": {
+          "P": {
+            "id": "01f414d6-6050-4651-b0a3-2c58b646ece8"
+          },
+          "A": {
+            "id": "3db28c4e-a350-416f-8f2e-5e77c63eca29"
+          },
+          "B": {
+            "id": "26eb3782-98eb-442d-931c-49193b2f8740"
+          },
+          "C": {
+            "id": "3ad95566-82bd-47b8-8928-301b6d8c66f5"
+          }
+        },
+        "numbers": {}
+      },
+      {
+        "id": "58dc2d8b-8205-4c60-96ac-0eadfef5cbf3",
+        "source": " PA\\perp ABC",
+        "enabled": true,
+        "canonical": "perpendicular(PA,ABC)",
+        "points": {
+          "P": {
+            "id": "01f414d6-6050-4651-b0a3-2c58b646ece8"
+          },
+          "A": {
+            "id": "3db28c4e-a350-416f-8f2e-5e77c63eca29"
+          },
+          "B": {
+            "id": "26eb3782-98eb-442d-931c-49193b2f8740"
+          },
+          "C": {
+            "id": "3ad95566-82bd-47b8-8928-301b6d8c66f5"
+          }
+        },
+        "numbers": {}
+      },
+      {
+        "id": "682cc867-dcbe-44fb-be70-ea6485cb2f3e",
+        "source": "AC\\perp BC",
+        "enabled": true,
+        "canonical": "perpendicular(AC,BC)",
+        "points": {
+          "A": {
+            "id": "3db28c4e-a350-416f-8f2e-5e77c63eca29"
+          },
+          "B": {
+            "id": "26eb3782-98eb-442d-931c-49193b2f8740"
+          },
+          "C": {
+            "id": "3ad95566-82bd-47b8-8928-301b6d8c66f5"
+          }
+        },
+        "numbers": {}
+      }
+    ]
+  }
+}

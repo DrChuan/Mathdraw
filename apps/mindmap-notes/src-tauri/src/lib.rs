@@ -1,5 +1,6 @@
 mod cos;
 mod drawing;
+mod slides;
 mod recognition;
 mod sync;
 mod vault;
@@ -359,6 +360,7 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
     )?;
     let close = MenuItem::with_id(app, "save-and-close", "关闭窗口", true, Some("CmdOrCtrl+W"))?;
     let standalone=drawing_standalone(app);
+    let slides_menu=Submenu::with_items(app,"TranMathSlides",true,&[&MenuItem::with_id(app,"slides-show","进入课件编辑…",true,None::<&str>)?,&MenuItem::with_id(app,"slides-insert-drawing","将当前画板插入课件",true,None::<&str>)?])?;
     let new_drawing=MenuItem::with_id(app,"drawing-new","新建绘图",true,if standalone {Some("CmdOrCtrl+N")}else{None})?;
     let open_drawing=MenuItem::with_id(app,"drawing-open","打开绘图…",true,if standalone {Some("CmdOrCtrl+O")}else{None})?;
     let save_drawing=MenuItem::with_id(app,"drawing-save","保存绘图",true,if standalone {Some("CmdOrCtrl+S")}else{None})?;
@@ -394,6 +396,7 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
                         &quit,
                     ],
                 )?,
+                &slides_menu,
                 &Submenu::with_items(
                     app,
                     "编辑",
@@ -440,6 +443,7 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
                     &quit,
                 ],
             )?,
+            &slides_menu,
             &Submenu::with_items(
                 app,
                 "编辑",
@@ -544,8 +548,21 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(drawing::DrawingState::default())
+        .manage(slides::SlidesState::default())
         .manage(recognition::RecognitionState::default())
+        .on_window_event(|window,event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. })=event {
+                for path in paths {if path.extension().is_some_and(|e|e.eq_ignore_ascii_case("tms")){if let Err(e)=slides::receive(window.app_handle(),path.clone()){let _=window.emit("slides-error",e);}}}
+            }
+        })
         .on_menu_event(|app, event| {
+            if event.id().as_ref()=="slides-insert-drawing" {let _=app.emit_to("drawing","drawing-send-slides",());return;}
+            if event.id().as_ref()=="slides-show" {if let Err(e)=slides::show(app){let _=app.emit("slides-error",e);}return;}
+            if app.get_webview_window("slides").is_some_and(|w|w.is_focused().unwrap_or(false)) {
+                let action=match event.id().as_ref(){"drawing-save"=>Some("save"),"drawing-save-as"=>Some("saveAs"),"drawing-new"=>Some("new"),"drawing-open"=>Some("open"),_=>None};
+                if let Some(action)=action {let _=app.emit_to("slides","slides-action",action);return;}
+                if event.id().as_ref()=="save-and-close" {if let Some(w)=app.get_webview_window("slides"){let _=w.close();}return;}
+            }
             if event.id().as_ref()=="drawing-check-update" {let _=app.emit_to("drawing","mathdraw-check-update",());return;}
             let action=match event.id().as_ref(){"drawing-new"=>Some("new"),"drawing-open"=>Some("open"),"drawing-save"=>Some("save"),"drawing-save-as"=>Some("saveAs"),_=>None};
             if let Some(action)=action {
@@ -616,6 +633,7 @@ pub fn run() {
             }
             app.manage(state);
             app.set_menu(desktop_menu(app.handle())?)?;
+            for arg in std::env::args_os().skip(1){let p=PathBuf::from(arg);if p.extension().is_some_and(|s|s.eq_ignore_ascii_case("tms")){let _=slides::receive(app.handle(),p);}}
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -639,6 +657,17 @@ pub fn run() {
             sync_vault,
             reveal_vault,
             open_external,
+            slides::slides_ready,
+            slides::slides_open,
+            slides::slides_save,
+            slides::slides_outline,
+            slides::slides_fonts,
+            slides::slides_recover,
+            slides::slides_recover_save,
+            slides::slides_preview,
+            slides::slides_request_drawing,
+            slides::slides_insert_drawing,
+            slides::slides_take_drawing,
             drawing::drawing_recover,
             drawing::drawing_menu_ready,
             drawing::drawing_recover_save,
@@ -663,6 +692,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("无法启动 Mindgrove")
         .run(|app, event| {
+            #[cfg(any(target_os="macos",target_os="ios"))]
+            if let tauri::RunEvent::Opened {urls}=&event {for url in urls{if let Ok(p)=url.to_file_path(){if let Err(e)=slides::receive(app,p){let _=app.emit("slides-error",e);}}}}
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 let state = app.state::<AppState>();
                 if drawing_standalone(app)

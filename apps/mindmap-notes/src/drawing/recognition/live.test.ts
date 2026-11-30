@@ -7,7 +7,7 @@ import {replyText} from './adapter';
 import {solveConstraints} from '../constraints/solver';
 import {parseConditions,segmentsFrom} from '../constraints/input';
 // Never calls a provider: validates responses from the explicitly run Rust test.
-const directory=process.env.MATHDRAW_RECOGNITION_RESPONSES??fileURLToPath(new URL('../../../../数学绘图/examples/题干截图识别/云端记录/',import.meta.url));
+const directory=process.env.MATHDRAW_RECOGNITION_RESPONSES??fileURLToPath(new URL('../../../../examples/题干截图识别/云端记录/',import.meta.url));
 describe('recorded live Bailian responses',()=>{
  for(const name of (process.env.MATHDRAW_RECOGNITION_CASES??'circle,parabola,ellipse,pyramid').split(','))it(name,()=>{
   const manifest=JSON.parse(readFileSync(join(directory,'manifest.json'),'utf8')),fixture=manifest.cases.find((c:{name:string})=>c.name===name),png=fixture.image?Buffer.from(fixture.image.split(',')[1],'base64'):readFileSync(resolve(directory,fixture.imageFile)),image='data:image/png;base64,'+png.toString('base64'),width=png.readUInt32BE(16),height=png.readUInt32BE(20);

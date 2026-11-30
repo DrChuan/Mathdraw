@@ -27,7 +27,7 @@ export function decodeConfiguration(content:string):ConstraintConfiguration {
     p.driver!==undefined&&!string(p.driver,64)||p.targetPlane!==undefined&&!string(p.targetPlane,256))throw new Error("条件配置内容或格式无效");
   if(c.curves!==undefined) {
     if(!Array.isArray(c.curves))throw new Error("曲线列表格式无效");
-    validateCurves(c.curves,c.curves.length?pointNames(c.points):[],c.mode==='plane'||c.mode==='coordinate');
+    validateCurves(c.curves,c.curves.length?pointNames(c.points,50,c.points.split(/\s+/)):[],c.mode==='plane'||c.mode==='coordinate');
   }
   if(c.mode==='coordinate'&&!c.planar)throw new Error('缺少有坐标模式的对象定义');
   if(c.planar){validateDrawing(c.planar.document);if(!Array.isArray(c.planar.unknowns)||!Array.isArray(c.planar.equations))throw new Error('二维条件配置无效');validatePlanarInputs(c.planar);}

@@ -8,8 +8,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($env:OS -ne 'Windows_NT') { throw 'Please run this script on Windows 10/11 x64.' }
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$workspaceRoot = Split-Path -Parent $projectRoot
-$appRoot = Join-Path $workspaceRoot '枝间'
+$appRoot = Join-Path $projectRoot 'app'
 $target = 'x86_64-pc-windows-msvc'
 $appVersion = (Get-Content (Join-Path $appRoot 'src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json).version
 function Invoke-Checked {

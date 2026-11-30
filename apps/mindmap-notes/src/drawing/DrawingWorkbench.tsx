@@ -1,3 +1,8 @@
+import { horizontalAxes, translateAxes, flipPlanarY } from "./planarAxes";
+import { curveExtrema } from "./extrema";
+import { assertHybridConditions, hybridDrivers } from './hybridSolver';
+import { hybridPointDof } from './hybridGeometry';
+import { useHybridDrawing } from './useHybridDrawing';
 import SymbolRename from './SymbolRename';
 import {locusDriver,locusSelectionInfo} from './locus';
 import { relationDirection } from "./spatial";
@@ -29,7 +34,7 @@ import {
   X,
 } from "lucide-react";
 import type {
-  DrawingDocument,
+  DrawingDocument, DrawingCurve,
   DrawingChange,
   DrawingPoint,
   GeometryObject,
@@ -44,6 +49,7 @@ import {
   project,
   toPlane,
   unprojectOnPlane,
+  isCoordinateReference,
   add,
   sub,
   mul,
@@ -51,7 +57,7 @@ import {
   cross,
   norm,
   unit,
-  pointObject,
+  pointObject, fromPlane,
   planeFromEquation,
   planeFromPoints,
   frameFromDirections,
@@ -63,15 +69,16 @@ import { presetEquation, type CurveResult } from "./curves";
 import {
   sceneFor,
   pathData,
-  arrowData,
+  arrowData, shaftData, axisLabelOffset, coordinateOffset, type AxisLabel,
   labelTypography,
   type DrawingScene,
 } from "./scene";
+import { arrangePointLabels } from "./arrangePointLabels";
 import {
   normalizeDrawing,
   applyDefinition,
   nextSymbol,
-  referenceName,
+  referenceName, definition,
   resolveReference,
   solidObject,
   sourceIds,
@@ -92,18 +99,20 @@ import {
   pointOnPath,
   selectRectangle,
   planeForHit,
+  cameraForBase,
+  baseFacesAt,
   type Tool,
   type ToolState,
   type Hit,
   type Snap,
 } from "./interaction";
-import { ExpressionPanel, type ExpressionEditor } from "./ExpressionPanel";
+import { ExpressionPanel, NumberSlider, type ExpressionEditor } from "./ExpressionPanel";
 import { NumberField, CurveLimits, AngleMeasurementControls } from "./controls";
 import { axisReference } from "./axes";
 import { ToolBar, toolGroups } from "./ToolBar";
 import { insidePlot, plotBounds } from "./viewport";
 import ConstraintWorkbench from "./ConstraintWorkbench";
-import { applyCoordinateFrame } from "./constraints/rebase";
+import { applyCoordinateFrame, reflectDrawing } from "./constraints/rebase";
 import { selectedBranch,constraintBinding } from "./constraints/document";
 import { useConstraintMotion } from "./useConstraintMotion";
 import { createLocusDrag, inverseLocus, type LocusDrag } from "./locusDrag";
@@ -113,6 +122,7 @@ const editTarget = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   !!target.closest("input,textarea,select,[contenteditable=true]");
 interface Props {
+  embedded?: boolean;
   fileActions: ReactNode;
   doc: DrawingDocument;
   scene: DrawingScene;
@@ -130,7 +140,7 @@ interface Props {
   undo: () => void;
   redo: () => void;
   mode: (dimension: "2d" | "3d") => void;
-  fit: () => void;
+  fit: (view?: Partial<DrawingDocument["view"]>) => void;
   onError: (error: string) => void;
   loadFonts: () => Promise<void>;
   drafts: Record<string, string>;
@@ -163,7 +173,7 @@ export default function DrawingWorkbench(props: Props) {
   const [hover, setHover] = useState<Hit | null>(null),
     [snap, setSnap] = useState<Snap | null>(null),
     [, setCursor] = useState<Vec2 | null>(null);
-  const [left, setLeft] = useState(true),
+  const [left, setLeft] = useState(!props.embedded),
     [right, setRight] = useState(false),
     [leftWidth, setLeftWidth] = useState(
       () => Number(localStorage.getItem("drawing.expressionWidth")) || 310,
@@ -182,14 +192,14 @@ export default function DrawingWorkbench(props: Props) {
       y: number;
       hits: Hit[];
       q: Vec2;
+      base?: boolean;
     } | null>(null);
   const [deleteIds, setDeleteIds] = useState<string[] | null>(null),
     [notice, setNotice] = useState(""),
     [box, setBox] = useState<{ start: Vec2; end: Vec2 } | null>(null);
   const [parameter, setParameter] = useState("3"),
     [parameterError, setParameterError] = useState(""),
-    [manualParameter, setManualParameter] = useState(false),
-    [zSign, setZSign] = useState<1 | -1>(1);
+    [manualParameter, setManualParameter] = useState(false);
   const [pendingInput, setPendingInput] = useState<{
     title: string;
     value: string;
@@ -200,6 +210,32 @@ export default function DrawingWorkbench(props: Props) {
     draftRef = useRef(props.drafts);
   draftRef.current = props.drafts;
   const geometry = useMemo(() => resolveGeometry(doc), [doc]);
+  const extrema = useMemo(() => {
+    if (state.tool!=="extremum") return [];
+    return curves.flatMap(sample => {
+      const curve=geometry.curves.get(sample.id);
+      if (!curve || curve.hidden || curve.style.line==="hidden" || !sample.paths.length) return [];
+      const frame=curve.frame ?? doc.planes.find(p=>p.id===curve.planeId);
+      if (!frame) return [];
+      const path=sample.paths.flat(), xs=path.map(p=>p[0]), ys=path.map(p=>p[1]);
+      const range:DrawingCurve["range"]=[Math.min(...xs),Math.max(...xs),Math.min(...ys),Math.max(...ys)];
+      try {
+        return curveExtrema(curve,range,sample.paths).map(({point,extremum}):Snap=>({
+          position:fromPlane(frame,...point), construction:{type:"extremum",curve:curve.id,extremum},
+          hint:"极值点 · 点击创建",
+        }));
+      } catch { return []; }
+    });
+  },[state.tool,curves,geometry,doc.planes]);
+  const snapExtremum = (q:Vec2) => {
+    let nearest:Snap|null=null, distance=13;
+    for (const candidate of extrema) {
+      const p=screenPoint(doc,size,candidate.position);
+      const d=Math.hypot(q[0]-p[0],q[1]-p[1]);
+      if (d<distance && insidePlot(size,p)) { nearest=candidate; distance=d; }
+    }
+    return nearest;
+  };
   const object = doc.objects.find((o) => o.id === selection[0]),
     selectedPoint = geometry.points.get(selection[0]),
     edge = geometry.edges.find((e) => e.id === selection[0]);
@@ -208,12 +244,21 @@ export default function DrawingWorkbench(props: Props) {
   const plane = doc.planes.find((p) => p.id === doc.view.planeId)!;
   const update = useCallback(
     (next: DrawingDocument, history = true, phase?: "continuous" | "complete") => {
+      if (next.objects!==docRef.current.objects && next.hybrid?.conditions.some(row=>row.enabled)) {
+        try {assertHybridConditions(next);}
+        catch (error) {onError(msg(error));return false;}
+      }
       const ok = props.change(next, history, phase);
       if (ok) docRef.current = phase === "continuous" ? next : normalizeDrawing(next);
       return ok;
     },
-    [props.change],
+    [props.change,onError],
   );
+  const hybrid = useHybridDrawing(docRef,update,onError);
+  const mixed = (doc.dimension==='2d'||!!doc.hybrid?.active);
+  const mixedDrivers=useMemo(()=>hybridDrivers(doc),[doc]);
+  const usesHybridPoint=(d:DrawingDocument,p:DrawingPoint|undefined)=>!!p&&!p.constraintSet&&
+    (p.hybridAxes!==undefined||p.hybridFace||d.dimension==='2d'||!!d.hybrid?.active||mixedDrivers.has(p.id));
   const toolHistory=useRef<ToolState[]>([]);
   const setToolState = (next: ToolState) => {
     const old=stateRef.current,key=(v:ToolState)=>JSON.stringify([v.points,v.references,v.base,v.axisPlane?.id]);
@@ -226,7 +271,7 @@ export default function DrawingWorkbench(props: Props) {
   const constraintMotion=useConstraintMotion(docRef,update,onError);
   useConstraintMobility(doc,docRef,update);
   const choose = (tool: Tool) => {
-    if(tool==="axes")setZSign(1);
+    setPickingPlanar(null);
     setDragMode("box");
     editor.current?.flush();
     const next = initialTool(tool);
@@ -250,6 +295,24 @@ export default function DrawingWorkbench(props: Props) {
       { ...docRef.current, view: { ...docRef.current.view, ...patch } },
       false,
     );
+  const [pickingPlanar,setPickingPlanar]=useState<"horizontal"|"origin"|null>(null);
+  const [pickingBase,setPickingBase]=useState(false);
+  useEffect(()=>setPickingPlanar(null),[doc.id,doc.dimension]);
+  const planarHits=(q:Vec2)=>pickHits(q).filter(h=>pickingPlanar==="origin"?h.kind==="point":h.kind==="edge");
+  const applyPlanar=(hit:Hit)=>{
+    try {
+      const current=docRef.current,r=resolveGeometry(current);
+      const next=pickingPlanar==="origin"?translateAxes(current,r.points.get(hit.id)!.p,hit.id):(()=>{const line=r.straightReference(hit.id);return horizontalAxes(current,line.a,line.b);})();
+      if(update(next)){setPickingPlanar(null);setHover(null);setSnap(null);}
+    }catch(error){onError(msg(error));}
+  };
+  useEffect(()=>setPickingBase(false),[doc.id]);
+  const reflectSpace=(axis:"y"|"z")=>{
+    try{
+      const next=reflectDrawing(docRef.current,axis);
+      if(update(next)){setHover(null);setSnap(null);if(axis==='y')props.fit();}
+    }catch(error){onError(msg(error));}
+  };
   const resetSpaceView = () => {
     const frame=docRef.current.coordinateFrame;
     setHover(null);setSnap(null);
@@ -402,7 +465,7 @@ export default function DrawingWorkbench(props: Props) {
       else if (t === "circle" || t === "circle3")
         source = `${t === "circle" ? "Circle" : "Circle3"}(${refs.join(", ")})`;
       else if(t === "locus") source=`Locus(${refs.join(", ")})`;
-      else if(t === "length" || t === "angle" || t === "angleBisector" || t === "angleBisectorLine") source=`${{length:"Length",angle:"Angle",angleBisector:"AngleBisector",angleBisectorLine:"AngleBisectorLine"}[t]}(${refs.join(", ")})`;
+      else if(t === "length" || t === "angle" || t === "rightAngle" || t === "angleBisector" || t === "angleBisectorLine") source=`${{length:"Length",angle:"Angle",rightAngle:"RightAngle",angleBisector:"AngleBisector",angleBisectorLine:"AngleBisectorLine"}[t]}(${refs.join(", ")})`;
       else if(t === "tangent") source=`Tangent(${rname(s.references[0],base)}, ${refs[0]})`;
       else if (t === "midpoint") source = `Midpoint(${refs.join(", ")})`;
       else if (t === "bisector")
@@ -668,11 +731,12 @@ export default function DrawingWorkbench(props: Props) {
           const xPoint = r.points.get(s.points[1])!.p;
           const planeDoc = { ...docRef.current, planes: [...docRef.current.planes, s.axisPlane],
             view: { ...docRef.current.view, planeId: s.axisPlane.id } };
-          const position = framePointSnap(planeDoc,curves,size,q,s.points,s.axisPlane,alt).position;
-          const frame=frameFromDirections(origin,xPoint,position,s.axisPlane);
+          const yPick=framePointSnap(planeDoc,curves,size,q,s.points,s.axisPlane,alt);
+          const frame=frameFromDirections(origin,xPoint,yPick.position,s.axisPlane);
+          const references=[...s.points,...(s.axisFace??[]),...(yPick.existing?[yPick.existing]:[])];
           constraintMotion.begin();
-          commitObjects([], s.staged, { coordinateFrame: { ...frame, zSign },coordinateOriginId:s.points[0],
-            view: { ...docRef.current.view, axes: true, mode: "space" } }, applyCoordinateFrame);
+          commitObjects([], s.staged, { coordinateFrame: { ...frame, zSign:1 },coordinateOriginId:s.points[0],
+            view: { ...docRef.current.view, axes: true, mode: "space" } }, drawing=>applyCoordinateFrame(drawing,references));
           choose("select");
           setSnap(null);
           return;
@@ -842,11 +906,15 @@ export default function DrawingWorkbench(props: Props) {
     kind: "pan" | "box" | "point" | "label" | "annotation" | "locus";
     locus?:LocusDrag;
     pointerId?:number;
+    hybrid?: boolean;
+    hybridHandle?: number;
     start: Vec2;
     before: DrawingDocument;
     id?: string;
     old?: Vec3;
     offset?: Vec2;
+    axisLabel?: AxisLabel;
+    coordinateAxis?: number;
     shift?: boolean;
     moved: boolean;
   } | null>(null);
@@ -901,19 +969,20 @@ export default function DrawingWorkbench(props: Props) {
     if (e.shiftKey) return;
     const obj = docRef.current.objects.find((o) => o.id === hit.id),
       p = geometry.points.get(hit.id);
-    if (obj?.locked) return;
+    if (obj?.locked || (hit.kind !== "label" && isCoordinateReference(docRef.current,hit.id))) return;
     const textTarget = (e.target as Element)
       .closest("[data-owner]")
       ?.getAttribute("data-owner");
     const binding=constraintBinding(docRef.current,p?.object);
-    const trace=p&&hit.kind!=="label"&&!constraintBinding(docRef.current,p.object)?inverseLocus(docRef.current,hit.id):undefined;
+    const hybridPoint=usesHybridPoint(docRef.current,p?.object);
+    const trace=!hybridPoint&&p&&hit.kind!=="label"&&!constraintBinding(docRef.current,p.object)?inverseLocus(docRef.current,hit.id):undefined;
     const kind =
       hit.kind === "label"
         ? p
           ? "label"
           : "annotation"
         : trace ? "locus" : p &&
-            (binding?.movable ||
+            (hybridPoint ? hybridPointDof(p.object!)>0 : binding?.movable ||
             (p.object?.construction.type === "free" ||
               p.object?.construction.type === "constraint" ||
               p.object?.construction.type === "onPath" || p.object?.construction.type === "onAxis"))
@@ -928,13 +997,17 @@ export default function DrawingWorkbench(props: Props) {
       try{locus=createLocusDrag(docRef.current,trace!,size);setDragHint("沿轨迹拖动从动点，反向调整主动点");}
       catch(error){onError(msg(error));return;}
     }
-    if (kind === "point" && p?.object?.parameters && !binding) {
+    if (kind === "point" && p?.object?.parameters && !binding && !hybridPoint) {
       onError("此点的坐标引用了数值对象，请调整数值滑块或编辑定义"); return;
     }
     const old = p?.p ?? (obj?.kind === "label" ? obj.position : undefined);
+    const label = kind === "label" ? scene.pointLabels.get(hit.id) : undefined;
+    const offset: Vec2 | undefined = label
+      ? [label.at[0] - label.anchor[0], label.at[1] - label.anchor[1]]
+      : p?.object?.labelOffset;
     if (
       kind === "point" &&
-      !binding &&
+      !binding && !hybridPoint &&
       old &&
       Math.abs(dot(sub(old, plane.origin), cross(plane.u, plane.v))) > 1e-6
     ) {
@@ -943,16 +1016,18 @@ export default function DrawingWorkbench(props: Props) {
     }
     pointer.current = {
       kind,
+      hybrid:kind==='point'&&hybridPoint,
       locus,
       pointerId:e.pointerId,
       start: q,
       before: docRef.current,
       id: textTarget ?? hit.id,
       old,
-      offset: p?.object?.labelOffset,
+      offset,
       moved: false,
     };
-    if(kind === "point"&&binding) {
+    if(kind === "point"&&hybridPoint) hybrid.begin();
+    else if(kind === "point"&&binding) {
       constraintMotion.begin();
     }
     svg.current?.setPointerCapture(e.pointerId);
@@ -960,8 +1035,9 @@ export default function DrawingWorkbench(props: Props) {
   const draggablePoint=(hit:Hit)=>{
     if(hit.kind!=="point")return false;
     const p=geometry.points.get(hit.id),o=p?.object;
-    if(!o||o.locked)return false;
+    if(!o||o.locked||isCoordinateReference(docRef.current,hit.id))return false;
     const binding=constraintBinding(docRef.current,o);if(binding)return binding.movable;
+    if(usesHybridPoint(docRef.current,o))return hybridPointDof(o)>0;
     if(inverseLocus(docRef.current,hit.id))return true;
     if(o.parameters)return false;
     const c=o.construction;
@@ -981,7 +1057,17 @@ export default function DrawingWorkbench(props: Props) {
     const c=p.construction,set=docRef.current.objects.find(o=>o.id===c.set);
     return set?.kind==="solutionSet"&&set.driver===c.point?"当前动点":"动点";
   };
+  const applyBase = (face:Hit) => {
+    try {
+      const camera=cameraForBase(docRef.current,face);
+      props.fit({mode:"space",angle:0,pitch:0,camera});
+      setPickingBase(false);
+      setHover(null);
+      setSnap(null);
+    } catch(error) { onError(msg(error)); }
+  };
   const down = (e: ReactPointerEvent) => {
+    if(props.embedded)svg.current?.focus();
     if (e.button !== 0 && e.button !== 1) return;
     e.preventDefault();
     window.getSelection()?.removeAllRanges();
@@ -990,6 +1076,21 @@ export default function DrawingWorkbench(props: Props) {
     setCandidates(null);
     const q = local(e);
     setCursor(q);
+    if(pickingPlanar&&e.button===0){
+      const hits=planarHits(q);
+      if(!hits.length){onError(pickingPlanar==="origin"?"请点击要作为原点的点":"请点击要作为水平线的直线、线段或边");return;}
+      if(hits.length===1)applyPlanar(hits[0]);
+      else setCandidates({x:q[0],y:q[1],hits,q});
+      return;
+    }
+    if (pickingBase&&e.button===0){
+      const current=docRef.current;
+      const faces=baseFacesAt(current,hitTest(current,curves,size,q,true),size,q);
+      if (!faces.length) { onError("请点击平面内部"); return; }
+      if (faces.length===1) applyBase(faces[0]);
+      else setCandidates({x:q[0],y:q[1],hits:faces,q,base:true});
+      return;
+    }
     if (e.button === 1 || space.current || (dragMode === "pan" && stateRef.current.tool === "select")) {
       e.preventDefault();
       pointer.current = {
@@ -1019,6 +1120,22 @@ export default function DrawingWorkbench(props: Props) {
         },
       ];
     }
+    const label = (e.target as Element).closest("[data-draw-text]");
+    const axisLabel = label?.getAttribute("data-axis-label") as AxisLabel|null;
+    const coordinate = label?.getAttribute("data-coordinate-axis");
+    if (stateRef.current.tool==="select" && !e.shiftKey && (axisLabel || coordinate!=null)) {
+      const current=docRef.current, point=geometry.points.get(text??"")?.object;
+      const coordinateAxis=coordinate==null ? undefined : Number(coordinate);
+      if (axisLabel || (point && !point.locked && coordinateAxis!==undefined)) {
+        if (point && coordinateAxis!==undefined) setSelection([point.id]);
+        const offset=axisLabel ? current.axisLabelOffsets?.[axisLabel] ?? axisLabelOffset(axisLabel,current.axisFontSize) :
+          point?.coordinateOffsets?.[coordinateAxis!] ?? coordinateOffset(coordinateAxis!);
+        pointer.current={kind:"label",id:point?.id,axisLabel:axisLabel??undefined,coordinateAxis,
+          offset,start:q,before:current,moved:false};
+        svg.current?.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
     if (e.shiftKey && editor.current && hits[0]) {
       e.preventDefault();
       editor.current.insert(rname(hits[0].id));
@@ -1026,6 +1143,16 @@ export default function DrawingWorkbench(props: Props) {
     }
     const s = stateRef.current;
     if (s.tool !== "select" && !insidePlot(size,q)) return;
+    if (s.tool === "extremum") {
+      const candidate=snapExtremum(q);
+      if (candidate) try {
+        const reused=docRef.current.objects.find(o=>o.kind==="point" && o.construction.type==="extremum" &&
+          !o.hidden && JSON.stringify(o.construction)===JSON.stringify(candidate.construction));
+        if (reused) setSelection([reused.id]);
+        else commitObjects([],stagedPoint(docRef.current,s,candidate).state.staged);
+      } catch(error) { onError(msg(error)); }
+      return;
+    }
     if (s.tool === "prism" && s.base && s.preview.length) {
       confirmPreview();
       return;
@@ -1034,7 +1161,7 @@ export default function DrawingWorkbench(props: Props) {
       const snapped=framePointSnap(combined(s),curves,size,q,s.points,s.axisPlane);
       if(snapped.existing){accept({kind:"point",id:snapped.existing,owner:snapped.existing,distance:0,position:snapped.position},q);svg.current?.focus();return;}
     }
-    if ((["point","segment","line","vector","triangle","polygon","circle","circle3","circleRadius","plane3","length","angle","angleBisector","angleBisectorLine"].includes(s.tool) ||
+    if ((["point","segment","line","vector","triangle","polygon","circle","circle3","circleRadius","plane3","length","angle","rightAngle","angleBisector","angleBisectorLine"].includes(s.tool) ||
       (((s.tool === "parallel" || s.tool === "perpendicular") && !s.points.length) || (s.tool === "tangent" && s.references.length > 0))) && !e.altKey) {
       const snapped=snapPoint(combined(s),curves,size,q);
       if (snapped.construction?.type === "intersection" || snapped.construction?.type === "curveCoordinate") {
@@ -1092,6 +1219,10 @@ export default function DrawingWorkbench(props: Props) {
           false,
           "continuous",
         );
+      else if (drag.axisLabel && drag.offset) {
+        const axisLabelOffsets={...drag.before.axisLabelOffsets,[drag.axisLabel]:[drag.offset[0]+dx,drag.offset[1]+dy] as Vec2};
+        update({...drag.before,axisLabelOffsets},false,"continuous");
+      }
       else if (drag.kind === "box") setBox({ start: drag.start, end: q });
       else if(drag.kind === "locus"&&drag.locus&&drag.old) {
         const start=screenPoint(drag.before,size,drag.old);
@@ -1104,13 +1235,26 @@ export default function DrawingWorkbench(props: Props) {
           const obj = drag.before.objects.find((o) => o.id === drag.id);
           if (!obj || obj.locked) return;
           let patch: Partial<GeometryObject> = {};
-          if (drag.kind === "label" && obj.kind === "point")
+          if (drag.coordinateAxis!==undefined && drag.offset && obj.kind==="point") {
+            const offsets:[Vec2,Vec2,Vec2]=obj.coordinateOffsets
+              ? [...obj.coordinateOffsets] : [coordinateOffset(0),coordinateOffset(1),coordinateOffset(2)];
+            offsets[drag.coordinateAxis]=[drag.offset[0]+dx,drag.offset[1]+dy];
+            patch={coordinateOffsets:offsets};
+          }
+          else if (drag.kind === "label" && obj.kind === "point")
             patch = {
               labelOffset: [
                 (drag.offset?.[0] ?? 0) + dx,
                 (drag.offset?.[1] ?? 0) + dy,
               ],
+              labelOffsetFixed: true,
             };
+          else if (drag.old && drag.hybrid) {
+            const [x,y]=project(drag.old,drag.before), scale=drag.before.view.scale;
+            const screen:Vec2=[x+dx/scale,y+dy/scale];
+            hybrid.move(drag.hybridHandle===undefined?{id:drag.id,screen}:{id:drag.id,screen,handle:drag.hybridHandle});
+            return;
+          }
           else if (drag.old) {
             const old = project(drag.old, drag.before),
               position = unprojectOnPlane(
@@ -1121,7 +1265,7 @@ export default function DrawingWorkbench(props: Props) {
                 drag.old,
                 drag.before,
               );
-            if (obj.kind === "label") patch = { position };
+            if (obj.kind === "label") patch = { position,literalSource:undefined };
             else if(obj.kind === "point"&&constraintBinding(docRef.current,obj)) {
               const binding=constraintBinding(docRef.current,obj)!;
               if(binding.movable){if(binding.input)constraintMotion.moveInputPoint(binding.set.id,obj.id,position);else constraintMotion.move(binding.set.id,binding.point,position);}return;
@@ -1129,15 +1273,15 @@ export default function DrawingWorkbench(props: Props) {
             else if (obj.kind === "point" && obj.construction.type === "onAxis") {
               const c=obj.construction, axis=coordinateAxis(drag.before,c.axis,c.planeId);
               const parameter=dot(sub(position,axis.origin),axis.direction);
-              patch={construction:{...c,parameter:drag.before.dimension === "3d" ? Math.max(0,parameter) : parameter}};
+              patch={literalSource:undefined,construction:{...c,parameter:drag.before.dimension === "3d" ? Math.max(0,parameter) : parameter}};
             }
             else if (obj.kind === "point"&&obj.construction.type === "onPath") {
               const current=docRef.current.objects.find(o=>o.id===obj.id);
               const previous=current?.kind==="point"&&current.construction.type==="onPath"
                 ?current.construction.parameter:obj.construction.parameter;
-              patch={construction:pointOnPath(docRef.current,obj.construction.path,position,previous)};
+              patch={literalSource:undefined,construction:pointOnPath(docRef.current,obj.construction.path,position,previous)};
             }
-            else if (obj.kind === "point")patch={construction:{type:"free",position}};
+            else if (obj.kind === "point")patch={literalSource:undefined,construction:{type:"free",position}};
           }
           update(
             {
@@ -1155,6 +1299,18 @@ export default function DrawingWorkbench(props: Props) {
             setDragHint("此处无法沿原曲线继续拖动，已保留上一有效位置");
           else onError(msg(e));
         }
+      return;
+    }
+    if(pickingPlanar){setHover(planarHits(q)[0]??null);setSnap(null);return;}
+    if (pickingBase) {
+      const current=docRef.current;
+      setHover(baseFacesAt(current,hitTest(current,curves,size,q,true),size,q)[0]??null);
+      setSnap(null);
+      return;
+    }
+    if (s.tool==="extremum") {
+      setHover(null);
+      setSnap(snapExtremum(q));
       return;
     }
     const hits = pickHits(q);
@@ -1247,6 +1403,7 @@ export default function DrawingWorkbench(props: Props) {
     try {
       svg.current?.releasePointerCapture(e.pointerId);
     } catch {}
+    if(drag.hybrid){hybrid.finish();return;}
     const draggedPoint=drag.before.objects.find(o=>o.id===drag.id);
     if(drag.kind === "point"&&draggedPoint?.kind === "point"&&constraintBinding(docRef.current,draggedPoint))return;
     if (drag.kind === "box") {
@@ -1278,6 +1435,7 @@ export default function DrawingWorkbench(props: Props) {
   actions.current = { choose, confirmPreview, deleteSelection, finishPoints };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if(props.embedded&&!canvas.current?.contains(document.activeElement))return;
       if (e.isComposing || e.keyCode === 229) return;
       if (deleteIds || notice) {
         if (e.key === "Escape") {
@@ -1287,9 +1445,12 @@ export default function DrawingWorkbench(props: Props) {
         return;
       }
       if (e.key === "Escape") {
+        if(pickingPlanar){setPickingPlanar(null);setCandidates(null);setHover(null);e.preventDefault();return;}
+        if(pickingBase){setPickingBase(false);setCandidates(null);setHover(null);e.preventDefault();return;}
         if (editTarget(e.target)) return;
-        if(pointer.current?.kind==="locus") {
+        if(pointer.current?.kind==="locus"||pointer.current?.hybrid) {
           const drag=pointer.current;pointer.current=null;cancelMove();
+          if(drag.hybrid)hybrid.cancel();
           if(drag.pointerId!==undefined&&svg.current?.hasPointerCapture(drag.pointerId))svg.current.releasePointerCapture(drag.pointerId);
           update(drag.before,false,"complete");setDragHint("");e.preventDefault();return;
         }
@@ -1356,7 +1517,7 @@ export default function DrawingWorkbench(props: Props) {
       window.removeEventListener("keyup", release);
       window.removeEventListener("blur", blur);
     };
-  }, [menu, candidates, pendingInput, deleteIds, notice, props.undo, props.redo]);
+  }, [menu, candidates, pendingInput, deleteIds, notice, pickingBase, pickingPlanar, props.undo, props.redo]);
   const allPreview = useMemo(() => [...state.preview, ...props.expressionPreview],
     [state.preview, props.expressionPreview]);
   const previewGeometry = useMemo(() => {
@@ -1641,7 +1802,45 @@ export default function DrawingWorkbench(props: Props) {
       buttons.push(["标记顶点", () => run(`Point(${rname(last)})`)]);
     return object?.kind==="polygon"&&object.section?buttons.filter(([label])=>label!=="棱柱"&&label!=="棱锥"):buttons;
   };
+  const editSolidArgument = (solid: Extract<GeometryObject,{kind:"solid"}>,index:number,value:number,source?:string) => {
+    const current=docRef.current;
+    const expression=definition(current,solid);
+    const raw=expression.slice(expression.indexOf(" = ")+3);
+    const opening=raw.indexOf("(");
+    const args=splitArguments(raw.slice(opening+1,-1));
+    const defaults=[solid.width,solid.depth,solid.height,solid.radius,solid.topRadius,solid.sides,...solid.origin,...solid.rotation];
+    while(args.length<=index) args.push(String(defaults[args.length]));
+    args[index]=source??String(value);
+    update(applyDefinition(current,`${solid.symbol??solid.name} = ${raw.slice(0,opening+1)}${args.join(", ")})`,solid.id));
+  };
   const contextActions = surfaceActions();
+  const markCoordinates = () => {
+    if (!selectedPoint?.object) return;
+    if (selectedPoint.object.coordinates!=="axes") patch(selectedPoint.id,{coordinates:"axes"});
+    setRight(true);
+  };
+  const autoArrangePointLabels = () => {
+    const current = docRef.current;
+    const offsets = arrangePointLabels(scene, size);
+    const objects = current.objects.map(o => {
+      const offset = offsets.get(o.id);
+      if (o.kind !== "point" || !offset ||
+          (o.labelOffsetFixed && o.labelOffset[0] === offset[0] && o.labelOffset[1] === offset[1])) return o;
+      return {...o, labelOffset: offset, labelOffsetFixed: true};
+    });
+    const origin = offsets.get("axis:O"), oldOrigin = current.axisLabelOffsets?.O;
+    const originChanged = origin && (origin[0] !== oldOrigin?.[0] || origin[1] !== oldOrigin?.[1]);
+    if (originChanged || objects.some((o, i) => o !== current.objects[i])) {
+      update({...current, objects, axisLabelOffsets: originChanged ? {...current.axisLabelOffsets, O: origin} : current.axisLabelOffsets});
+    }
+  };
+  const changeFontSize = () => openParam("统一文字大小","设置点名、标注、度量和坐标轴文字的字号（8～96）。",source=>{
+    const fontSize=scalar(source);
+    if (fontSize<8 || fontSize>96) throw Error("字号应为 8～96");
+    const current=docRef.current;
+    const objects=current.objects.map(o=>({...o,style:{...o.style,fontSize}}));
+    update({...current,axisFontSize:fontSize,objects});
+  },String(docRef.current.axisFontSize??18));
   if (object?.kind === "curve") contextActions.push(["取值范围", () => setRight(true)]);
   if (object?.kind === "label" && object.measurement?.type === "angle") contextActions.push(["角度标记", () => setRight(true)]);
   const perpendicularOption = object?.kind === "line" && object.relation?.type === "perpendicular" ? (
@@ -1680,7 +1879,15 @@ export default function DrawingWorkbench(props: Props) {
           <option value="2d">平面几何</option>
           <option value="3d">立体几何</option>
         </select>
-        <button onClick={()=>{editor.current?.flush();choose("select");setGuidedConfiguration(undefined);setConstraintEditor("new");}}>按条件作图</button>
+        {doc.dimension==='3d'&&<button onClick={()=>{editor.current?.flush();choose("select");setGuidedConfiguration(undefined);setConstraintEditor("new");}}>按条件作图</button>}
+        {doc.dimension==='3d'&&<button aria-pressed={mixed} onClick={()=>{
+          choose('select');
+          const current=docRef.current;
+          const active=!current.hybrid?.active;
+          const view=active&&current.view.mode==='plane'?{...current.view,mode:'space' as const}:current.view;
+          update({...current,view,hybrid:{conditions:[],...current.hybrid,active}},false);
+          if (!mixed) setLeft(true);
+        }}>混合作图</button>}
         <i />
         <div className="canvas-drag-modes" role="group" aria-label="鼠标拖动方式">
           <button aria-pressed={state.tool === "select" && dragMode === "box"}
@@ -1703,7 +1910,9 @@ export default function DrawingWorkbench(props: Props) {
         <button aria-label="重做绘图操作" title="重做 ⌘ / Ctrl + Shift + Z" disabled={!props.redoCount} onClick={props.redo}>
           <Redo2 size={15} />
         </button>
-        <button onClick={props.fit} title="缩放至全部有限图形"><Maximize size={14} /> 全图</button>
+        <button onClick={()=>props.fit()} title="缩放至全部有限图形"><Maximize size={14} /> 全图</button>
+        <button onClick={autoArrangePointLabels} disabled={!scene.pointLabels.size}
+          title="按当前视角排布点名，避开线条与其他标注">自动排布点名</button>
         <button aria-label={doc.view.axes ? "隐藏坐标系" : "显示坐标系"}
           aria-pressed={doc.view.axes} onClick={() => patchView({ axes: !doc.view.axes })}>
           坐标系 {doc.view.axes ? "开" : "关"}
@@ -1713,6 +1922,7 @@ export default function DrawingWorkbench(props: Props) {
           <div>
             <label><input type="checkbox" checked={doc.view.grid} onChange={e => patchView({ grid: e.target.checked })} />辅助网格</label>
             <label><input type="checkbox" checked={gridSnap} onChange={e => setGridSnap(e.target.checked)} />网格吸附</label>
+            <button onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");changeFontSize();}}>统一文字大小</button>
             <button onClick={e => { setRight(true); e.currentTarget.closest("details")?.removeAttribute("open"); }}>图面与导出设置</button>
           </div>
         </details>
@@ -1910,6 +2120,7 @@ export default function DrawingWorkbench(props: Props) {
                 }}
                 onGuided={c=>{editor.current?.flush();choose('select');setGuidedConfiguration(c);setConstraintEditor('guided');}}
                 onConstraintEdit={id=>setConstraintEditor(id)}
+                hybrid={hybrid}
               />
             </div>
             <div
@@ -1954,10 +2165,27 @@ export default function DrawingWorkbench(props: Props) {
           </>
         )}
         <div className="draw-canvas" ref={canvas}>
+          {props.embedded&&<>
+            {doc.dimension==='3d'&&<div className="draw-embedded-azimuth" onPointerDown={e=>e.stopPropagation()}><label>绕 z 轴 <output>{Math.round(doc.view.angle)}°</output><input type="range" aria-label="绕 z 轴旋转滑块" min={-180} max={180} step={1} value={doc.view.angle===180?180:((doc.view.angle+180)%360+360)%360-180} onChange={e=>patchView({mode:'space',angle:Number(e.target.value)})}/></label></div>}
+            {doc.objects.some(o=>o.kind==='number'&&!o.hidden)&&<div className="draw-embedded-parameters" onPointerDown={e=>e.stopPropagation()}>{doc.objects.filter(o=>o.kind==='number'&&!o.hidden).map(o=>o.kind==='number'?<div key={o.id}><strong>{o.symbol??o.name}</strong><NumberSlider obj={o} value={geometry.numbers.get(o.id)??o.value} docRef={docRef} change={update} error={geometry.errors.get(o.id)} editor={editor} hybrid={hybrid}/></div>:null)}</div>}
+          </>}
+
+          {doc.dimension === "2d" && <div className="draw-pitch-control" role="group" aria-label="平面坐标系" onPointerDown={e=>e.stopPropagation()}>
+            <button aria-pressed={pickingPlanar==='horizontal'} onClick={()=>{choose('select');setCandidates(null);setPickingPlanar(pickingPlanar==='horizontal'?null:'horizontal');}}>选择水平线</button>
+            <button onClick={()=>update(flipPlanarY(docRef.current))}>翻转 y 轴</button>
+            <button onClick={()=>reflectSpace('y')}>翻转 xOy 绕向</button>
+            <button aria-pressed={pickingPlanar==='origin'} onClick={()=>{choose('select');setCandidates(null);setPickingPlanar(pickingPlanar==='origin'?null:'origin');}}>选择原点</button>
+            {pickingPlanar&&<small role="status">{pickingPlanar==='origin'?'点击新的原点':'点击新的 x 轴'} · Esc 取消</small>}
+          </div>}
+
           {doc.dimension === "3d" && <div className="draw-pitch-control" role="group" aria-label="空间视角" onPointerDown={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()}>
             <span title="相对标准空间视角的俯仰角">俯仰</span>
             <output>{Math.round(doc.view.pitch??0)}°</output>
             <input type="range" aria-label="画布俯仰角" aria-orientation="vertical" title="拖动调整俯仰，自动进入空间观察" min={-85} max={85} step={1} value={doc.view.pitch??0} onChange={e=>pitchSpaceView(Number(e.target.value))}/>
+            <button aria-pressed={pickingBase} onClick={()=>{choose("select");setPickingBase(value=>!value);}}>{pickingBase?"取消选底面":"选择底面"}</button>
+            {pickingBase&&<small role="status">移到面内预览，点击选择</small>}
+            <button onClick={()=>reflectSpace("z")}>翻转 z 轴</button>
+            <button onClick={()=>reflectSpace("y")}>反转 xOy 绕向</button>
             <button title="恢复当前所建坐标系的 z 轴朝上；不改变几何坐标" aria-label="重置为所建 z 轴朝上" onClick={resetSpaceView}>z 轴朝上</button>
           </div>}
 
@@ -1996,6 +2224,7 @@ export default function DrawingWorkbench(props: Props) {
               {contextActions.slice(0,3).map(([label,action])=><button key={label} onClick={action}>{label}</button>)}
               {contextActions.length>3&&<details className="selection-more"><summary>更多构造</summary><div>{contextActions.slice(3).map(([label,action])=><button key={label} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');action();}}>{label}</button>)}</div></details>}
               {perpendicularOption}
+              {selectedPoint?.object && <button onClick={markCoordinates}>标记坐标</button>}
               <button onClick={() => setRight(true)}>对象属性</button>
               {selectedRoot && (
                 <button
@@ -2024,6 +2253,7 @@ export default function DrawingWorkbench(props: Props) {
               cancelMove();
               update(docRef.current,false,"complete");
               const d = pointer.current;
+              if(d?.hybrid)hybrid.cancel();
               pointer.current = null;
               setDragHint("");
               setBox(null);
@@ -2038,8 +2268,7 @@ export default function DrawingWorkbench(props: Props) {
             }}
             onWheel={(e) => {
               e.preventDefault();
-              const r = svg.current!.getBoundingClientRect(),
-                q: Vec2 = [e.clientX - r.left, e.clientY - r.top],
+              const q: Vec2 = local(e),
                 before = docRef.current,
                 scale = Math.max(
                   2,
@@ -2092,7 +2321,8 @@ export default function DrawingWorkbench(props: Props) {
               {scene.paths.map((p, i) => (
                 <g key={`${p.id}:${i}`}>
                   <path
-                    d={pathData(p.points)}
+                    d={shaftData(p)}
+                    strokeLinecap={p.arrow ? "butt" : undefined}
                     stroke={p.color ?? "#161b22"}
                     strokeWidth={p.width}
                     strokeDasharray={p.dashed ? "5 4" : undefined}
@@ -2133,13 +2363,15 @@ export default function DrawingWorkbench(props: Props) {
                   <text
                     data-owner={t.owner}
                     data-draw-text="true"
+                    data-axis-label={t.axisLabel}
+                    data-coordinate-axis={t.coordinateAxis}
                     key={t.id}
                     x={t.p[0]}
                     y={t.p[1]}
                     fill={t.color ?? "#161b22"}
                     fontSize={t.fontSize}
                     fontStyle="normal"
-                    className={t.owner !== "axis" ? "draw-label" : ""}
+                    className="draw-label"
                   >
                     {(t.literal ? [{text:t.text,script:"normal",italic:t.italic}] : labelTypography(t.text, t.italic)).map((r, i) => (
                       <tspan
@@ -2205,7 +2437,7 @@ export default function DrawingWorkbench(props: Props) {
               {state.tool === "axes" && axisPreview && (() => {
                 const f = axisPreview, extent = Math.max(...size) / doc.view.scale * .4;
                 const a = screenPoint(doc,size,f.origin);
-                const axes = [f.x, f.y, mul(cross(f.x,f.y),zSign)];
+                const axes = [f.x, f.y, cross(f.x,f.y)];
                 return axes.map((dir,i) => {
                   const b = screenPoint(doc,size,add(f.origin,mul(dir,extent))), color = ["#2879c8","#ad5b98","#3b8e77"][i];
                   return <g key={i}><path d={pathData([a,b])} stroke={color} strokeWidth="2" />
@@ -2273,7 +2505,7 @@ export default function DrawingWorkbench(props: Props) {
                     </g>
                   );
                 })}
-              {snap && wantsPoint(state) && (state.tool !== "locus" || snap.existing) && (
+              {snap && (wantsPoint(state) || state.tool==="extremum") && (state.tool !== "locus" || snap.existing) && (
                 <circle
                   cx={screenPoint(doc, size, snap.position)[0]}
                   cy={screenPoint(doc, size, snap.position)[1]}
@@ -2295,16 +2527,30 @@ export default function DrawingWorkbench(props: Props) {
                 />
               )}
             </g>
+            {mixed&&object?.hybridFrame&&!object.locked&&'points' in object&&object.points.map((id,index)=>{
+              const p=geometry.points.get(id)?.p;
+              if (!p) return null;
+              const [cx,cy]=screenPoint(doc,size,p);
+              return <circle key={id} cx={cx} cy={cy} r={5} className="hybrid-handle" tabIndex={0}
+                aria-label={index===0?'位置手柄':'方向手柄'}
+                onPointerDown={e=>{
+                  if(e.button!==0||stateRef.current.tool!=='select')return;
+                  e.stopPropagation();
+                  const q=local(e);
+                  pointer.current={kind:'point',start:q,old:p,id:object.id,moved:false,before:docRef.current,pointerId:e.pointerId,hybrid:true,hybridHandle:index};
+                  hybrid.begin();svg.current?.setPointerCapture(e.pointerId);
+                }}/>;
+            })}
           </svg>
           {candidates && (
             <div
-              className="hit-candidates" role="dialog" aria-label="选择重叠对象" onPointerLeave={()=>setHover(null)} onKeyDown={e=>{if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();const buttons=[...e.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-hit]')],i=buttons.indexOf(document.activeElement as HTMLButtonElement),n=(i+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length;buttons[n]?.focus();}if(e.key==='Escape'){e.stopPropagation();setCandidates(null);setHover(null);svg.current?.focus();}}}
+              className="hit-candidates" role="dialog" aria-label={candidates.base?"选择底面":"选择重叠对象"} onPointerLeave={()=>setHover(null)} onKeyDown={e=>{if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();const buttons=[...e.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-hit]')],i=buttons.indexOf(document.activeElement as HTMLButtonElement),n=(i+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length;buttons[n]?.focus();}if(e.key==='Escape'){e.stopPropagation();setCandidates(null);setHover(null);svg.current?.focus();}}}
               style={{
                 left: Math.max(0,Math.min(size[0] - 260, candidates.x)),
                 top: Math.max(0,Math.min(size[1] - 240, candidates.y)),
               }}
             >
-              <strong>选择重叠对象</strong><small>↑↓ 预览 · Enter 选择 · Alt+点击可选下层对象</small>
+              <strong>{candidates.base?"选择要作为底面的面":"选择重叠对象"}</strong><small>{candidates.base?"面有重叠，移到面名上预览后确认":"↑↓ 预览 · Enter 选择 · Alt+点击可选下层对象"}</small>
               {state.tool==="select"&&candidates.hits.some(draggablePoint)&&<small>按住可拖动的点名，直接拖出菜单</small>}
               {candidates.hits.map((h,i) => (
                 <button
@@ -2312,20 +2558,22 @@ export default function DrawingWorkbench(props: Props) {
                   onPointerEnter={() => setHover(h)}
                   onPointerDown={e=>{
                     e.stopPropagation();
-                    if(e.button===0&&stateRef.current.tool==="select"&&draggablePoint(h)){
+                    if(e.button===0&&!pickingPlanar&&stateRef.current.tool==="select"&&draggablePoint(h)){
                       e.preventDefault();setCandidates(null);executeSelection(h,e,local(e));svg.current?.focus();
                     }
                   }}
                   onClick={() => {
                     setCandidates(null);
-                    if (stateRef.current.tool === "select") {
+                    if(pickingPlanar) applyPlanar(h);
+                    else if (candidates.base) applyBase(h);
+                    else if (stateRef.current.tool === "select") {
                       select(h.id);
                     }
                     else accept(h, candidates.q);
                     svg.current?.focus();
                   }}
                 >
-                  {hitLabel(h)}<small> · {({point:'点',edge:'边/直线',curve:'曲线',face:'面',label:'标签',object:'对象'})[h.kind]}{h.owner!==h.id?` · 属于 ${rname(h.owner)}`:''}</small>
+                  {hitLabel(h)}{candidates.base&&h.vertices&&<small> · {h.vertices.map(id=>rname(id)).join("、")}</small>}<small> · {({point:'点',edge:'边/直线',curve:'曲线',face:'面',label:'标签',object:'对象'})[h.kind]}{h.owner!==h.id?` · 属于 ${rname(h.owner)}`:''}</small>
                   {h.kind==="point"&&state.tool==="select"&&<small> · {pointRole(h)}</small>}
                 </button>
               ))}
@@ -2384,23 +2632,9 @@ export default function DrawingWorkbench(props: Props) {
                   )}
                 </>
               )}
-              {state.tool === "axes" && (
-                <label>
-                  z 正方向
-                  <select
-                    value={zSign}
-                    onChange={(e) => setZSign(Number(e.target.value) as 1 | -1)}
-                  >
-                    <option value={1}>右手系：z = x × y</option>
-                    <option value={-1}>左手系：z = −(x × y)</option>
-                  </select>
-                </label>
-              )}
-              {state.tool === "axes" && <small>
-                右手四指从 x 正向弯向 y 正向，拇指指向 z 正向。翻转 z 保持 x、y 不动。
-              </small>}
+              {state.tool === "axes" && <small>新坐标系遵循右手规则，z 正向由 x × y 确定。</small>}
               {state.tool === "axes" && axisPreview && <small className="axis-vector-readout">
-                z = ({mul(cross(axisPreview.x,axisPreview.y),zSign).map(v => Number(v.toFixed(4))).join(", ")})
+                z = ({cross(axisPreview.x,axisPreview.y).map(v => Number(v.toFixed(4))).join(", ")})
                 （原空间坐标）
               </small>}
               {parameterError && (
@@ -2455,12 +2689,13 @@ export default function DrawingWorkbench(props: Props) {
                   <label>
                     <input
                       type="checkbox"
-                      checked={!!object.locked}
+                      checked={!!object.locked||isCoordinateReference(doc,object.id)}
+                      disabled={isCoordinateReference(doc,object.id)}
                       onChange={(e) =>
                         patch(object.id, { locked: e.target.checked })
                       }
                     />
-                    锁定位置
+                    {isCoordinateReference(doc,object.id)?"坐标系参照点":"锁定位置"}
                   </label>
                   <label>
                     <input
@@ -2506,13 +2741,13 @@ export default function DrawingWorkbench(props: Props) {
               {object?.kind === "label" && object.measurement?.type === "angle" && <AngleMeasurementControls label={object} change={measurement=>patch(object.id,{measurement})} error={onError}/>}
               {selectedPoint && (
                 <>
-                  <p>
+                  {doc.dimension==='3d'&&<p>
                     空间坐标 (
                     {selectedPoint.p
                       .map((v) => Number(v.toFixed(5)))
                       .join(", ")}
                     )
-                  </p>
+                  </p>}
                   <p>
                     平面坐标 (
                     {toPlane(plane, selectedPoint.p)
@@ -2521,18 +2756,27 @@ export default function DrawingWorkbench(props: Props) {
                     )
                   </p>
                   {selectedPoint.object?.construction.type === "free" && !selectedPoint.object.parameters && !selectedBinding &&
-                    selectedPoint.p.map((v, i) => (
+                    selectedPoint.p.map((v, i) => doc.dimension==='2d'&&i===2?null:selectedPoint.object!.hybridAxes&&!selectedPoint.object!.hybridAxes.includes(i)?null:(
                       <NumberField
                         key={i}
                         label={["x", "y", "z"][i]}
                         value={v}
                         error={onError}
-                        change={(value) => {
-                          const position = [...selectedPoint.p] as Vec3;
-                          position[i] = value;
-                          patch(selectedPoint.id, {
-                            construction: { type: "free", position },
+                        source={selectedPoint.object?.literalSource?.startsWith("(") && (doc.dimension==="3d" || plane.id==="xy")
+                          ? splitArguments(selectedPoint.object.literalSource.slice(1,-1))[i] : undefined}
+                        change={(value,source) => {
+                          const point=selectedPoint.object!;
+                          const position=[...selectedPoint.p] as Vec3;
+                          position[i]=value;
+                          const previous=point.literalSource?.startsWith("(") ? splitArguments(point.literalSource.slice(1,-1)) : [];
+                          const count=doc.dimension==="2d" && i<2 && previous.length!==3 && plane.id==="xy" ? 2 : 3;
+                          const coordinates=position.slice(0,count).map((n,axis)=>{
+                            if (axis===i) return source??String(n);
+                            const literal=previous[axis];
+                            return literal && Math.abs(scalar(literal)-n)<1e-10 ? literal : String(n);
                           });
+                          patch(selectedPoint.id,{construction:{type:"free",position},
+                            literalSource:coordinates.some(v=>/sqrt|√/.test(v))?`(${coordinates.join(", ")})`:undefined});
                         }}
                       />
                     ))}
@@ -2573,6 +2817,20 @@ export default function DrawingWorkbench(props: Props) {
                           <option value="axes">向轴投影</option>
                         </select>
                       </label>
+                      {selectedPoint.object.coordinates==="axes" && (
+                        <div className="coordinate-mark-options">
+                          {(doc.view.mode==="space" ? ["横坐标 x","纵坐标 y","竖坐标 z"] : ["横坐标","纵坐标"]).map((label,axis)=>(
+                            <label key={label}><input type="checkbox"
+                              checked={selectedPoint.object?.coordinateAxes?.[axis] ?? true}
+                              onChange={e=>{
+                                const axes:[boolean,boolean,boolean]=selectedPoint.object?.coordinateAxes
+                                  ? [...selectedPoint.object.coordinateAxes] : [true,true,true];
+                                axes[axis]=e.target.checked;
+                                patch(selectedPoint.id,{coordinateAxes:axes});
+                              }}/>{label}</label>
+                          ))}
+                        </div>
+                      )}
                     </>
                   )}
                   {(selectedBinding||selectedPoint.object?.construction.type !== "free") && (
@@ -2631,7 +2889,8 @@ export default function DrawingWorkbench(props: Props) {
                       }
                       value={object[k]}
                       error={onError}
-                      change={(value) => patch(object.id, { [k]: value })}
+                      source={object.literalSource ? splitArguments(object.literalSource.slice(object.literalSource.indexOf("(")+1,-1))[i] : undefined}
+                      change={(value,source) => editSolidArgument(object,i,value,source)}
                     />
                   ))}
                   <h3>位置与朝向</h3>
@@ -2642,11 +2901,8 @@ export default function DrawingWorkbench(props: Props) {
                         label={`${k === "origin" ? "位置" : "绕"} ${["x", "y", "z"][i]}`}
                         value={v}
                         error={onError}
-                        change={(value) => {
-                          const values = [...object[k]] as Vec3;
-                          values[i] = value;
-                          patch(object.id, { [k]: values });
-                        }}
+                        source={object.literalSource ? splitArguments(object.literalSource.slice(object.literalSource.indexOf("(")+1,-1))[(k==="origin"?6:9)+i] : undefined}
+                        change={(value,source)=>editSolidArgument(object,(k==="origin"?6:9)+i,value,source)}
                       />
                     )),
                   )}
@@ -2668,8 +2924,9 @@ export default function DrawingWorkbench(props: Props) {
                     }
                     value={object.preset![k]}
                     error={onError}
-                    change={(v) => {
-                      const preset = { ...object.preset!, [k]: v };
+                    source={object.preset?.sources?.[k]}
+                    change={(v,source) => {
+                      const preset = { ...object.preset!, [k]: v, sources:{...object.preset!.sources,[k]:source} };
                       patch(object.id, {
                         preset,
                         equation: presetEquation(preset),
@@ -2677,7 +2934,7 @@ export default function DrawingWorkbench(props: Props) {
                     }}
                   />
                 ))}
-              {object?.kind === "curve" && <CurveLimits key={object.id} curve={object} change={limits => patch(object.id, {limits})} error={onError} />}
+              {object?.kind === "curve" && <CurveLimits key={object.id} curve={object} change={(limits,limitSources) => patch(object.id, {limits,limitSources})} error={onError} />}
               {object?.kind === "curve" && object.parametric && <p className="field-hint">参数范围：{object.parametric.tMin} ≤ t ≤ {object.parametric.tMax}。在左侧定义行修改 x(t)、y(t) 和 t 的起止值。</p>}
               {object && sourceIds(doc, object.id).length > 0 && (
                 <div className="source-links">

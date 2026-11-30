@@ -14,7 +14,7 @@ export default function ConditionInput({points,segments='',angleEdges,curves=[],
   const [anglePage,setAnglePage]=useState(0);
   const angles=useMemo(()=>declaredAngleSuggestions(points,segments,angleEdges),[points,segments,angleEdges]);
   const pageCount=Math.ceil(angles.count/32),currentPage=Math.max(0,Math.min(anglePage,pageCount-1));
-  const forbidden=new Set(['pointPlaneDistance','volume','linePlaneAngle','dihedral','coplanar','cospherical','prism','pyramid','frustum','cube','cylinder','cone','coneFrustum','sphere']);
+  const forbidden=new Set(['pointPlaneDistance','volume','linePlaneAngle','planePlaneAngle','dihedral','coplanar','cospherical','prism','pyramid','frustum','cube','cylinder','cone','coneFrustum','sphere']);
   const groups=mode==='spatial'?conditionGroups:conditionGroups.map(g=>({...g,name:g.name==='面积 / 体积'?'面积':g.name,kinds:g.kinds.filter(k=>!forbidden.has(k))})).filter(g=>g.kinds.length);
   const [category,setCategory]=useState(0),[kind,setKind]=useState<ConstraintKind>("distance"),[fields,setFields]=useState<string[]>([]),[value,setValue]=useState("3"),[shorthand,setShorthand]=useState("");
   const [angleMode,setAngleMode]=useState<AngleMode>("degrees"),[range,setRange]=useState<"both"|"acute"|"obtuse">("both");

@@ -1,3 +1,4 @@
+import {geometryNameSource} from "./geometryNames";
 import {inputFields} from './constraints/inputs';
 import type {Condition,ConstraintCurve,PlanarContext,PlanarEquation} from './constraints/types';
 import type {GeometryObject} from './types';
@@ -14,7 +15,7 @@ import {validatePlanarEquationSyntax} from './constraints/planarSyntax';
 
 export type CoordinateDraft={context:PlanarContext;points:string;segments:string;conditions:Condition[];curves:ConstraintCurve[]};
 export type CoordinateProposal={draft:CoordinateDraft;created:GeometryObject[];relations:(Condition|PlanarEquation)[];reused:string[]};
-const names=(s:string)=>s.trim()?pointNames(s,2000):[];
+const names=(s:string,existing:string[]=[])=>s.trim()?pointNames(s,2000,existing):[];
 export function addUnknownPoint(context:PlanarContext,name:string){
  const next=addPlanarDefinition(context,`${name}=(?, ?)`),o=next.document.objects.find(o=>objectSymbol(o)===name)!;
  const i=next.document.objects.filter(o=>o.kind==='point').length,t=i*2.399963229728653,seed=[Math.cos(t)*(2+i*.12),Math.sin(t)*(2+i*.12)];
@@ -24,7 +25,7 @@ export function addUnknownPoint(context:PlanarContext,name:string){
 /** Legacy supplemental declarations are materialized once into the same source
  * document. Existing objects keep their IDs and all user-facing properties. */
 export function normalizeCoordinateDraft(input:CoordinateDraft):CoordinateDraft {
- let context=structuredClone(input.context);const all=[...new Set([...names(input.points),...contextPoints(context)])];
+ let context=structuredClone(input.context);const all=[...new Set([...names(input.points,contextPoints(context)),...contextPoints(context)])];
  for(const name of all){const o=context.document.objects.find(o=>objectSymbol(o)===name);if(o&&o.kind!=='point')throw Error(`点名 ${name} 与${o.kind}对象冲突`);if(!o)context=addUnknownPoint(context,name);}
  for(const [a,b]of segmentsFrom(input.segments,all))context=addEdge(context,a,b);
  // A legacy circle remains owned by its original declaration. Its native
@@ -70,8 +71,8 @@ function proposal(before:CoordinateDraft,after:CoordinateDraft,reused:string[]=[
  // placeholders never enter the solver, saved document, or preview.
  const syntaxDocument={...draft.context.document,objects:[...draft.context.document.objects]};
  for(const c of draft.curves)if(!syntaxDocument.objects.some(o=>objectSymbol(o)===c.name))syntaxDocument.objects.push({id:c.id,name:c.name,symbol:c.name,kind:'curve',planeId:syntaxDocument.view.planeId,equation:'x^2+y^2=1',range:[-10,10,-10,10],style:defaultStyle()});
- for(const row of draft.context.equations)if(row.enabled)validatePlanarEquationSyntax(row.source,syntaxDocument,names(draft.points));
- validateProblem({mode:'coordinate',points:names(draft.points),segments:[],conditions:draft.conditions,curves:draft.curves,planar:draft.context});
+ for(const row of draft.context.equations)if(row.enabled)validatePlanarEquationSyntax(row.source,syntaxDocument,names(draft.points,contextPoints(draft.context)));
+ validateProblem({mode:'coordinate',points:names(draft.points,contextPoints(draft.context)),segments:[],conditions:draft.conditions,curves:draft.curves,planar:draft.context});
  return {draft,created:draft.context.document.objects.filter(o=>!oldIds.has(o.id)),relations:[...draft.conditions,...draft.context.equations].filter(c=>!oldRows.has(c.id)),reused};
 }
 export function proposeCoordinateObjects(before:CoordinateDraft,source:string){
@@ -93,7 +94,7 @@ export function proposeCoordinateShape(before:CoordinateDraft,kind:string,source
  const existing=draft.context.document.objects.find(o=>(o.kind==='polygon'||o.kind==='triangle')&&o.points.length===ids.length&&o.points.every((id,i)=>id===ids[i]));
  if(existing)reused.push(objectSymbol(existing));else draft.context=addPlanarDefinition(draft.context,`${nextSymbol(draft.context.document,'polygon')}=${list.length===3?'Triangle':'Polygon'}(${list.join(',')})`);
  draft.points=contextPoints(draft.context).join(' ');
- if(kind!=='triangle'&&kind!=='polygon'){const parsed=parsePlanarInput(`${kind}(${list.join(',')})`,names(draft.points),draft.curves);draft=mergeCoordinateRelations(draft,parsed.conditions,parsed.equations);}
+ if(kind!=='triangle'&&kind!=='polygon'){const parsed=parsePlanarInput(`${kind}(${list.join(',')})`,names(draft.points,contextPoints(draft.context)),draft.curves);draft=mergeCoordinateRelations(draft,parsed.conditions,parsed.equations);}
  return proposal(before,draft,reused);
 }
 /** Only unambiguous point notation and explicit parameter declarations may be
@@ -120,7 +121,7 @@ export function proposeCoordinateRelations(before:CoordinateDraft,sources:string
  for(const name of candidates)draft.context=addUnknownPoint(draft.context,name);
  draft.points=contextPoints(draft.context).join(' ');
  for(const source of rows.filter(s=>!/^([A-Za-z](?:_[A-Za-z0-9]+)?)\s*=\s*\?$/.test(s))){
-  const normalized=normalizeConditionNotation(expandCoordinateReferences(source,draft.context),names(draft.points)),parsed=parsePlanarInput(normalized,names(draft.points),draft.curves);
+  const normalized=normalizeConditionNotation(expandCoordinateReferences(source,draft.context),names(draft.points,contextPoints(draft.context))),parsed=parsePlanarInput(normalized,names(draft.points,contextPoints(draft.context)),draft.curves);
   draft=mergeCoordinateRelations(draft,parsed.conditions,parsed.equations.map(c=>({...c,source:parsed.equations.length===1?source:c.source})));
  }
  return {...proposal(before,draft),missing:[...candidates,...declared]};
@@ -148,10 +149,11 @@ export function replaceCoordinateObject(context:PlanarContext,id:string,source:s
 }
 export function proposeCoordinatePoints(before:CoordinateDraft,source:string){
  let draft=normalizeCoordinateDraft(before);const reused:string[]=[];
- for(const name of pointNames(source)){const o=draft.context.document.objects.find(o=>objectSymbol(o)===name);if(o){if(o.kind!=='point')throw Error(`${name} 已用于其他类型对象`);reused.push(name);}else draft.context=addUnknownPoint(draft.context,name);}
+ for(const name of pointNames(source,50,contextPoints(draft.context))){const o=draft.context.document.objects.find(o=>objectSymbol(o)===name);if(o){if(o.kind!=='point')throw Error(`${name} 已用于其他类型对象`);reused.push(name);}else draft.context=addUnknownPoint(draft.context,name);}
  draft.points=contextPoints(draft.context).join(' ');return proposal(before,draft,reused);
 }
 export function expandCoordinateReferences(source:string,context:PlanarContext){
+ source=geometryNameSource(source,context.document.objects.map(objectSymbol));
  return source.replace(/\b(area|circumradius|rectangle|square|parallelogram|regularPolygon|convexPolygon|congruent|similar)\s*\(([^()]*)\)/g,(_,fn:string,args:string)=>`${fn}(${args.split(',').map(arg=>{const o=context.document.objects.find(o=>objectSymbol(o)===arg.trim());return o&&(o.kind==='triangle'||o.kind==='polygon')?o.points.map(id=>objectSymbol(context.document.objects.find(o=>o.id===id)!)).join(' '):arg;}).join(',')})`);
 }
 

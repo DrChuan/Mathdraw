@@ -15,7 +15,7 @@ export function templateFaces(problem:ConstraintProblem):string[][] {
       const base=Array.from({length:p.length-1},(_,i)=>i+1);
       polygons=[base,...base.map((i,j)=>[0,i,base[(j+1)%base.length]])];
     } else if(c.kind==="regularPolygon"||c.kind==="convexPolygon"||c.kind==="area")polygons=[p.map((_,i)=>i)];
-    else if(["parallelogram","rectangle","rhombus","square"].includes(c.kind))polygons=[[0,1,2,3]];
+    else if(["quadrilateral","trapezoid","parallelogram","rectangle","rhombus","square"].includes(c.kind))polygons=[[0,1,2,3]];
     faces.push(...polygons.map(polygon=>polygon.map(i=>p[i])));
   }
   return faces;
@@ -24,8 +24,9 @@ export function templateFaces(problem:ConstraintProblem):string[][] {
 /** Planar faces bounded by declared edges, including non-template solids.
  * Walk half-edges in each plane; the outer boundary of each component is its
  * face. At a shared articulation point, the bounded cells supply the separate
- * faces. Template boundaries use this same graph, avoiding overlapping copies. */
-export function conditionFaces(problem:ConstraintProblem,positions:Positions):string[][] {
+ * faces. Canvas drawing requests bounded cells so an edge shared with an
+ * existing polygon does not join the two regions into a larger outline. */
+export function conditionFaces(problem:ConstraintProblem,positions:Positions,boundedCells=false):string[][] {
   const result:string[][]=[],seen=new Set<string>(),planes=new Map<string,string[]>();
   // Declared boundaries are authoritative. Interior chords, coincident points
   // and moving edge points must never remove a solid's original surface.
@@ -102,7 +103,8 @@ export function conditionFaces(problem:ConstraintProblem,positions:Positions):st
       const component=components.get(a)!,list=candidates.get(component)??[];list.push({face,area});candidates.set(component,list);
     }
     for(const list of candidates.values()) {
-      const outer=list.filter(c=>c.area<0),faces=outer.length?outer:list.filter(c=>c.area>0);
+      const bounded=list.filter(c=>c.area>0),outer=list.filter(c=>c.area<0);
+      const faces=boundedCells?bounded:outer.length?outer:bounded;
       for(const {face} of faces){
         // Avoid adding tessellations over an already declared coplanar face.
         const covered=result.some(boundary=>{

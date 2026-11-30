@@ -9,7 +9,7 @@ import { type Condition, type ConstraintProblem, type ConstraintResult,type Cons
 import { constraintPoint, constraintLocusPoints, installSolutionSet, placeOnPlane, solutionSetObject, mirrorSolutionSet } from "./constraints/document";
 import { add, mul, cross } from "./constraints/math";
 import { project, resolveGeometry, rotate,fromPlane } from "./geometry";
-import { sceneFor, pathData, labelPlainText, arrowData } from "./scene";
+import { sceneFor, shaftData, labelPlainText, arrowData } from "./scene";
 import { useLiveConstraints } from "./useLiveConstraints";
 import ConstraintSetControls from "./ConstraintSetControls";
 import { FormulaPreview } from "./FormulaPreview";
@@ -61,7 +61,7 @@ function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,init
   const revision=useRef(0),rootId=useRef(existing?.id??crypto.randomUUID()),baseline=useRef(JSON.stringify(docRef.current));
   const previewDocRef=useRef(docRef.current),previewDocId=useRef(crypto.randomUUID());
   const getProblem=():ConstraintProblem=>{
-    const names=pointNames(points),edges=segmentsFrom(segments,names),list=conditions.flatMap(c=>{try{return parseConditions(rowDrafts[c.id]??c.source,names,c.id,curves).map(p=>({...p,enabled:c.enabled}));}catch(e){if(c.enabled)throw e;return [];}});
+    const names=pointNames(points,50,existing?.problem.points),edges=segmentsFrom(segments,names),list=conditions.flatMap(c=>{try{return parseConditions(rowDrafts[c.id]??c.source,names,c.id,curves).map(p=>({...p,enabled:c.enabled}));}catch(e){if(c.enabled)throw e;return [];}});
     if(list.length>200)throw new Error("最多支持 200 条条件");
     const p={mode:'spatial' as const,points:names,segments:edges,conditions:list,curves,recognition};validateProblem(p);return p;
   };
@@ -73,7 +73,7 @@ function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,init
   const invalidate=()=>{if(live.ready)undoInput.current=structuredClone({points,segments,conditions,rowDrafts,curves});revision.current++;live.invalidate();setError("");setFileNotice("");};
   const calculate=(deep=false)=>live.run(deep);
   const append=(sources:string[])=>{
-    try {const names=pointNames(points),added=sources.flatMap(s=>parseConditions(s,names,undefined,curves));if(conditions.length+added.length>200)throw new Error("最多支持 200 条条件");invalidate();setConditions(c=>[...c,...added]);return true;}
+    try {const names=pointNames(points,50,existing?.problem.points),added=sources.flatMap(s=>parseConditions(s,names,undefined,curves));if(conditions.length+added.length>200)throw new Error("最多支持 200 条条件");invalidate();setConditions(c=>[...c,...added]);return true;}
     catch(e){setError(text(e));return false;}
   };
   const declareShape=(declaration:Declaration)=>{
@@ -192,7 +192,7 @@ function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,init
                 onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);rotation.current={pointer:e.pointerId,x:e.clientX,y:e.clientY,yaw,pitch};}}
                 onPointerMove={e=>{const r=rotation.current;if(!r||r.pointer!==e.pointerId)return;setYaw(((r.yaw+(e.clientX-r.x)*.5+540)%360)-180);setPitch(Math.max(-85,Math.min(85,r.pitch+(e.clientY-r.y)*.35)));}}
                 onPointerUp={()=>{rotation.current=null;}} onPointerCancel={()=>{rotation.current=null;}} onLostPointerCapture={()=>{rotation.current=null;}}>
-                {preview.scene.paths.map((p,i)=><g key={i}><path d={pathData(p.points)} fill="none" stroke={p.color??"#24314a"} strokeWidth={p.width} strokeDasharray={p.dashed?"5 4":undefined}/>{p.arrow&&<path d={arrowData(p.points)} fill={p.color??"#24314a"}/>}</g>)}
+                {preview.scene.paths.map((p,i)=><g key={i}><path d={shaftData(p)} fill="none" stroke={p.color??"#24314a"} strokeWidth={p.width} strokeDasharray={p.dashed?"5 4":undefined}/>{p.arrow&&<path d={arrowData(p.points,p.width)} fill={p.color??"#24314a"}/>}</g>)}
                 {preview.scene.dots.map(p=><circle key={p.id} cx={p.p[0]} cy={p.p[1]} r={p.radius} fill="#24314a"/>)}
                 {preview.scene.texts.map((t,i)=><text key={i} x={t.p[0]} y={t.p[1]} fontSize={t.fontSize} fontFamily="Times New Roman" fontStyle={t.italic?"italic":"normal"}>{labelPlainText(t.text)}</text>)}
               </svg>
@@ -218,8 +218,8 @@ function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,init
             {!conditions.length&&<p className="constraint-empty-list">添加图形或录入第一个条件。</p>}
             {conditions.map((c,i)=><div key={c.id} className={`constraint-condition-chip ${!c.enabled?"disabled":""} ${editingCondition===c.id?"editing":""} ${undoInput.current&&(!undoInput.current.conditions.some(o=>o.id===c.id&&o.source===(rowDrafts[c.id]??c.source)&&o.enabled===c.enabled))?"changed":""}`}>
               <input type="checkbox" aria-label={`启用条件 ${i+1}`} checked={c.enabled} onChange={e=>{invalidate();setConditions(v=>v.map(k=>k.id===c.id?{...k,enabled:e.target.checked}:k));}}/>
-              <RecognitionOrigin question={recognition} id={c.id}/><div className="constraint-condition-value"><div className="constraint-statement" tabIndex={0} role="button" aria-label={`编辑条件 ${i+1}`} onClick={()=>{editBaseline.current=rowDrafts[c.id]??c.source;setEditingCondition(c.id);}} onKeyDown={e=>{if(e.key==="Enter"){editBaseline.current=rowDrafts[c.id]??c.source;setEditingCondition(c.id);}}}>{(()=>{try{return parseConditions(rowDrafts[c.id]??c.source,pointNames(points),c.id,curves).map((item,index)=><span className="constraint-statement-item" key={index}>{conditionStatement(item,curves).map((part,j)=>"text" in part?<span key={j}>{part.text}</span>:<FormulaPreview key={j} source={part.math}/>)}</span>);}catch(e){return <small className="constraint-field-error">{text(e)}</small>;}})()}</div>
-              {editingCondition===c.id&&<input autoFocus aria-label={`条件 ${i+1}`} value={rowDrafts[c.id]??c.source} onFocus={()=>{if(existing)highlight(docRef.current.objects.filter(o=>o.kind==="point"&&(o.construction.type==="constraint"&&o.construction.set===existing.id&&c.refs.flat().includes(o.construction.point)||o.constraintSet===existing.id&&!!o.constraintPointName&&c.refs.flat().includes(o.constraintPointName))).map(o=>o.id));}} onChange={e=>{invalidate();setRowDrafts(v=>({...v,[c.id]:e.target.value}));}} onKeyDown={e=>{if(e.nativeEvent.isComposing)return;if(e.key==="Escape"){e.stopPropagation();invalidate();setRowDrafts(v=>{return {...v,[c.id]:editBaseline.current};});setEditingCondition(undefined);return;}if(e.key==="Enter"){try{parseConditions(rowDrafts[c.id]??c.source,pointNames(points),undefined,curves);setEditingCondition(undefined);setError("");}catch(err){setError(text(err));}}}}/>}</div>
+              <RecognitionOrigin question={recognition} id={c.id}/><div className="constraint-condition-value"><div className="constraint-statement" tabIndex={0} role="button" aria-label={`编辑条件 ${i+1}`} onClick={()=>{editBaseline.current=rowDrafts[c.id]??c.source;setEditingCondition(c.id);}} onKeyDown={e=>{if(e.key==="Enter"){editBaseline.current=rowDrafts[c.id]??c.source;setEditingCondition(c.id);}}}>{(()=>{try{return parseConditions(rowDrafts[c.id]??c.source,pointNames(points,50,existing?.problem.points),c.id,curves).map((item,index)=><span className="constraint-statement-item" key={index}>{conditionStatement(item,curves).map((part,j)=>"text" in part?<span key={j}>{part.text}</span>:<FormulaPreview key={j} source={part.math}/>)}</span>);}catch(e){return <small className="constraint-field-error">{text(e)}</small>;}})()}</div>
+              {editingCondition===c.id&&<input autoFocus aria-label={`条件 ${i+1}`} value={rowDrafts[c.id]??c.source} onFocus={()=>{if(existing)highlight(docRef.current.objects.filter(o=>o.kind==="point"&&(o.construction.type==="constraint"&&o.construction.set===existing.id&&c.refs.flat().includes(o.construction.point)||o.constraintSet===existing.id&&!!o.constraintPointName&&c.refs.flat().includes(o.constraintPointName))).map(o=>o.id));}} onChange={e=>{invalidate();setRowDrafts(v=>({...v,[c.id]:e.target.value}));}} onKeyDown={e=>{if(e.nativeEvent.isComposing)return;if(e.key==="Escape"){e.stopPropagation();invalidate();setRowDrafts(v=>{return {...v,[c.id]:editBaseline.current};});setEditingCondition(undefined);return;}if(e.key==="Enter"){try{parseConditions(rowDrafts[c.id]??c.source,pointNames(points,50,existing?.problem.points),undefined,curves);setEditingCondition(undefined);setError("");}catch(err){setError(text(err));}}}}/>}</div>
               <button className="constraint-delete" title="删除条件" aria-label={`删除条件 ${i+1}`} onClick={()=>{invalidate();setConditions(v=>v.filter(k=>k.id!==c.id));}}>×</button>
             </div>)}
           </div></section>

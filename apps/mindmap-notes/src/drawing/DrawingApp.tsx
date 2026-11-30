@@ -18,6 +18,7 @@ import {
 import {
   resolveGeometry,
   validateDrawing,
+  assertCoordinateReferences,
   project,
   fromPlane,
 } from "./geometry";
@@ -43,6 +44,7 @@ export default function DrawingApp() {
     }>({ path: null, hash: null }),
     fileRef = useRef(file);
   fileRef.current = file;
+  useEffect(()=>{let disposed=false;let stop:(()=>void)|undefined;void listen("drawing-send-slides",()=>{void invoke("slides_insert_drawing",{drawing:docRef.current}).catch(e=>setError(String(e)));}).then(f=>{if(disposed)f();else stop=f;});return()=>{disposed=true;stop?.();};},[]);
   const savedText = useRef(stringify(doc)),
     [ready, setReady] = useState(false),
     [error, setError] = useState(""),
@@ -96,7 +98,7 @@ export default function DrawingApp() {
   const currentDoc = useMemo(() => resolveGeometry(doc), [doc]);
   useEffect(() => {
     const source = drafts.new?.trim();
-    if (!source) {
+    if (!source||doc.dimension==='3d'&&doc.hybrid?.active) {
       setExpressionPreview(previous => previous.length ? [] : previous);
       setExpressionProblem("");
       return;
@@ -117,8 +119,10 @@ export default function DrawingApp() {
   }).curves : currentDoc.curves, [doc, expressionPreview, currentDoc]);
   const commit: DrawingChange = useCallback((next: DrawingDocument, history = true, phase?: "continuous" | "complete") => {
     try {
-      if (phase) setCurveMoving(phase === "continuous");
+      const checkReferences=next.objects!==docRef.current.objects||next.coordinateReferences!==docRef.current.coordinateReferences;
       next = phase === "continuous" ? validateDrawing(refreshDeclaredCurves(next)) : normalizeDrawing(next);
+      if(checkReferences)assertCoordinateReferences(next);
+      if (phase) setCurveMoving(phase === "continuous");
       if (stringify(next) === stringify(docRef.current)) return true;
       if (history) {
         undoStack.current.push(stringify(docRef.current));
@@ -135,11 +139,6 @@ export default function DrawingApp() {
       return false;
     }
   }, []);
-  const patchView = (patch: Partial<DrawingDocument["view"]>) =>
-    commit(
-      { ...docRef.current, view: { ...docRef.current.view, ...patch } },
-      false,
-    );
   const undo = () => {
     window.dispatchEvent(new Event("drawing-history"));
     const text = undoStack.current.pop();
@@ -484,7 +483,11 @@ export default function DrawingApp() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
-  const fit = () => {
+  const fit = (view?: Partial<DrawingDocument["view"]>) => {
+    const current=docRef.current;
+    const doc=view ? {...current,view:{...current.view,...view}} : current;
+    const currentDoc=resolveGeometry(doc);
+    const apply=(adjustment:Partial<DrawingDocument["view"]>)=>commit({...doc,view:{...doc.view,...adjustment}},false);
     const points: Vec2[] = [];
     const objects = new Map(doc.objects.map(o => [o.id, o]));
     for (const p of currentDoc.points.values()) {
@@ -506,7 +509,7 @@ export default function DrawingApp() {
     }
     points.push(...constraintLocusPoints(doc).map(p=>project(p,doc)));
     if (!points.length) {
-      patchView({ scale: 48, center: [0, 0] });
+      apply({ scale: 48, center: [0, 0] });
       return;
     }
     const xs = points.map((p) => p[0]),
@@ -515,7 +518,7 @@ export default function DrawingApp() {
       xmax = Math.max(...xs),
       ymin = Math.min(...ys),
       ymax = Math.max(...ys);
-    patchView({
+    apply({
       center: [(xmin + xmax) / 2, (ymin + ymax) / 2],
       scale: Math.max(
         2,

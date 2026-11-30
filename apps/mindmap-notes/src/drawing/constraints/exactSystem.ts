@@ -67,7 +67,24 @@ class Compiler {
       throw new ExactLimit('unsupported','该三角表达式未覆盖精确常数化');
     }
     if(!['sqrt','abs'].includes(a.name))throw new ExactLimit('unsupported',`暂不支持函数 ${a.name} 的精确消元`);
-    const r=walk(a.args[0]),signature=JSON.stringify([a.name,[...r.n].sort(([a],[b])=>compare(a,b)).map(([k,c])=>[k,str(c)]),[...r.d].sort(([a],[b])=>compare(a,b)).map(([k,c])=>[k,str(c)])]);
+    const r=walk(a.args[0]);
+    if(a.name==='abs'&&!support(r.n).size&&!support(r.d).size){const value=divide(r.n.get('')??Z,r.d.get('')??Z);return {n:constant(value.n<0n?neg(value):value),d:one()};}
+    if(a.name==='sqrt'&&!support(r.n).size&&!support(r.d).size){
+      const value=divide(r.n.get('')??Z,r.d.get('')??Z);
+      if(!value.n)return {n:new Map(),d:one()};
+      if(value.n>0n){
+        let rad=value.n*value.d,factor=1n;
+        for(let p=2n;p*p<=rad&&p<=10000n;p++){
+          this.budget.tick();const square=p*p;while(rad%square===0n){factor*=p;rad/=square;}
+        }
+        if(factor!==1n||value.d!==1n){
+          const coefficient=divide(q(factor),q(value.d));
+          const root=rad===1n?{n:one(),d:one()}:walk(parseExpression(`sqrt(${rad})`,this.names));
+          return fractionProduct({n:constant(coefficient),d:one()},root,this.budget);
+        }
+      }
+    }
+    const signature=JSON.stringify([a.name,[...r.n].sort(([a],[b])=>compare(a,b)).map(([k,c])=>[k,str(c)]),[...r.d].sort(([a],[b])=>compare(a,b)).map(([k,c])=>[k,str(c)])]);
     const existing=this.calls.get(signature);if(existing!==undefined)return {n:variable(existing),d:one()};
     const i=this.names.length;this.names.push(`aux_${i}`);this.calls.set(signature,i);const v=variable(i);
     if(a.name==='sqrt'&&!support(r.n).size&&!support(r.d).size)this.constantRadicals.set(i,divide(r.n.get('')??Z,r.d.get('')??Z));
@@ -106,6 +123,17 @@ class Compiler {
     };
     this.equations=this.equations.map(simplify);this.guards=this.guards.map(g=>({...g,p:simplify(g.p)}));
   }
+  // A nonzero monomial guarantees that each of its factors is nonzero.
+  // Cancel these factors in equations only; inequalities retain their signs.
+  const nonzero=new Set(this.guards.filter(g=>['!=','>','<'].includes(g.op)&&g.p.size===1).flatMap(g=>[...support(g.p)]));
+  this.equations=this.equations.map(p=>{
+    for(const index of nonzero){
+      if(!p.size)continue;
+      const minimum=Math.min(...[...p.keys()].map(k=>exps(k)[index]??0));
+      if(minimum)p=new Map([...p].map(([k,c])=>{const e=exps(k);e[index]-=minimum;return [key(e),c];}));
+    }
+    return p;
+  });
   // These slots were bookkeeping for canceled formal factors, not unknowns.
   for(const index of this.formal.values())this.equations.push(sub(variable(index),one()));
  }

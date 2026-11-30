@@ -4,8 +4,9 @@ import {newDrawing,type DrawingDocument,type DrawingSegment} from "./types";
 import {applyDefinition,normalizeDrawing} from "./model";
 import {resolveGeometry,validateDrawing} from "./geometry";
 import {mathPreview} from "./mathPreview";
-import {framePointSnap,screenPoint,hitTest} from "./interaction";
+import {cameraForBase,baseFacesAt,frontFaceAt,framePointSnap,screenPoint,hitTest} from "./interaction";
 import {applyCoordinateFrame} from "./constraints/rebase";
+import {sceneFor} from "./scene";
 import {vectorCoordinates} from "./vectorCoordinates";
 
 const start=()=>{const d=newDrawing();d.dimension="3d";d.view.mode="space";return d;};
@@ -15,6 +16,69 @@ const vector=(d:DrawingDocument,s:string)=>d.objects.find(o=>o.symbol===s) as Dr
 const section=(d:DrawingDocument)=>{const g=resolveGeometry(d),o=d.objects.find(o=>o.kind==="polygon"&&o.section)!;return {g,o,mesh:g.meshes.find(m=>m.id===o.id)!};};
 
 describe("spatial tools and reported presentation issues",()=>{
+  it("draws a square-corner marker only for a right angle",()=>{
+    const doc=add(start(),"A=(2,0,0)","B=(0,0,0)","C=(0,0,2)","m=RightAngle(A,B,C)");
+    const marker=id(doc,"m");
+    const scene=sceneFor(doc,[]);
+    expect(scene.paths.find(p=>p.owner===marker)?.points).toHaveLength(3);
+    expect(scene.texts.some(t=>t.owner===marker)).toBe(false);
+    const moved=applyDefinition(doc,"C=(1,0,2)",id(doc,"C"));
+    expect(sceneFor(moved,[]).paths.some(p=>p.owner===marker)).toBe(false);
+    expect(()=>applyDefinition(moved,"RightAngle(A,B,C)")).toThrow("不是直角");
+  });
+
+  it("selects a visible base and orients camera z toward the body without moving points",()=>{
+    const doc=add(start(),"A=(0,0,0)","B=(4,0,0)","C=(0,4,0)","P=(0,0,4)",
+      "p_1=Triangle(P,A,B)","p_2=Triangle(P,B,C)","p_3=Triangle(P,C,A)","p_4=Triangle(A,C,B)");
+    const size:[number,number]=[1000,700],q=screenPoint(doc,size,[0,1,1]);
+    const hits=hitTest(doc,[],size,q,true);
+    expect(frontFaceAt(doc,hits,size,q)).toBeDefined();
+    const base={kind:"face" as const,id:id(doc,"p_4"),owner:id(doc,"p_4"),distance:0,vertices:["A","C","B"].map(name=>id(doc,name))};
+    const camera=cameraForBase(doc,base);
+    expect(camera.z[2]).toBeCloseTo(1);
+    expect(resolveGeometry(doc).points.get(id(doc,"P"))?.p).toEqual([0,0,4]);
+  });
+
+  it("offers both overlapping base faces in depth order before changing the camera",()=>{
+    const doc=add(start(),"A=(0,0,0)","B=(5,0,0)","C=(0,5,0)",
+      "D=(0,0,1)","E=(5,0,1)","F=(0,5,1)","low=Triangle(A,B,C)","high=Triangle(D,E,F)");
+    doc.view.mode="plane";
+    const size:[number,number]=[1000,700],q=screenPoint(doc,size,[1,1,0]);
+    const hits=hitTest(doc,[],size,q,true);
+    const original=structuredClone(doc.view);
+    const faces=baseFacesAt(doc,[...hits,...hits],size,q);
+    expect(faces.map(face=>face.owner)).toEqual([id(doc,"high"),id(doc,"low")]);
+    expect(cameraForBase(doc,faces[1]).origin[2]).toBe(0);
+    expect(doc.view).toEqual(original);
+  });
+
+  it("draws and picks a shared pyramid edge once while keeping both face references valid",()=>{
+    const d=add(start(),"A=(0,0,0)","B=(4,0,0)","C=(0,4,0)","P=(0,0,4)",
+      "p_1=Triangle(P,A,B)","p_2=Triangle(P,B,C)","p_4=Triangle(P,C,A)","p_5=Triangle(A,B,C)");
+    const first=`${id(d,"p_1")}:e:0`,second=`${id(d,"p_4")}:e:2`;
+    const aliases=new Set([first,second]);
+    const size:[number,number]=[1000,700];
+    const q=screenPoint(d,size,[0,0,2]);
+    const paths=(doc:DrawingDocument)=>new Set(sceneFor(doc,[],size).paths.filter(p=>aliases.has(p.id)).map(p=>p.id));
+    const hits=(doc:DrawingDocument)=>hitTest(doc,[],size,q).filter(h=>h.kind==="edge"&&aliases.has(h.id));
+    expect(paths(d)).toEqual(new Set([first]));
+    expect(hits(d).map(h=>h.id)).toEqual([first]);
+    const geometry=resolveGeometry(d);
+    expect(geometry.straightReference(first).a).toEqual(geometry.straightReference(second).b);
+    expect(geometry.straightReference(first).b).toEqual(geometry.straightReference(second).a);
+    const hidden={...d,edgeStyles:{...d.edgeStyles,[first]:"hidden" as const}};
+    expect(paths(hidden).size).toBe(0);
+    expect(hits(hidden)).toEqual([]);
+  });
+
+  it("preserves independent point references when endpoints happen to coincide",()=>{
+    const d=add(start(),"A=(0,0,0)","B=(4,0,0)","C=(4,0,0)","s=Segment(A,B)","t_1=Segment(A,C)");
+    const size:[number,number]=[1000,700];
+    const q=screenPoint(d,size,[2,0,0]);
+    const ids=new Set([id(d,"s"),id(d,"t_1")]);
+    expect(new Set(hitTest(d,[],size,q).filter(h=>h.kind==="edge"&&ids.has(h.id)).map(h=>h.id))).toEqual(ids);
+  });
+
   it("renders concatenated subscripted endpoint symbols without double subscripts",()=>{
     for(const source of ["D_1A_1 = Segment(D_1,A_1)","A_123B_456C_78 = Triangle(A_123,B_456,C_78)","a_123_456=1"]) {
       const latex=mathPreview(source).replace(/(?<![\\A-Za-z])([A-Za-z]+[0-9]*)(?=\()/g,"\\operatorname{$1}");

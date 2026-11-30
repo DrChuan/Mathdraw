@@ -13,6 +13,7 @@ const basics: Entry[] = [
   ["text", "文字", "点击画布放置文字"],
 ];
 const relations: Entry[] = [
+  ["extremum", "取极值点", "靠近曲线极值点，吸附后点击创建"],
   ["reflect", "轴对称", "先选择对称轴，再选择图形"],
   ["perpendicularTangent", "垂直切线", "选择圆锥曲线，再选择参考直线，创建与它垂直的全部实切线"],
   ["tangent", "切线", "选择曲线和一个点，包含曲线外的点"],
@@ -29,6 +30,7 @@ const relations: Entry[] = [
 const measures: Entry[] = [
   ["length", "长度", "选择线段或两个点"],
   ["angle", "角度", "依次选择边上的点、顶点、另一边上的点"],
+  ["rightAngle", "直角标记", "依次选择边上的点、顶点、另一边上的点"],
   ["area", "面积", "选择三角形、多边形或圆"],
   ["perimeter", "周长", "选择三角形、多边形或圆"],
 ];

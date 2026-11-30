@@ -1,3 +1,4 @@
+import { extremumPoint } from "./extrema";
 import { conicFeatureEquation,conicVertices,perpendicularConicTangents } from './conics';
 import { reframeCurve,reflectedCurve, tangentCandidates, withinDerivedCurve, pointConstrainedToCurve } from "./advanced";
 import { angleMark, defaultAngleRadius } from "./angleMark";
@@ -62,7 +63,7 @@ export function unit(a: Vec3): Vec3 {
   return mul(a, 1 / n);
 }
 export const lerp = (a: Vec3, b: Vec3, t: number) => add(a, mul(sub(b, a), t));
-export const fromPlane = (plane: WorkPlane, u: number, v: number) =>
+export const fromPlane = (plane: Pick<WorkPlane,"origin"|"u"|"v">, u: number, v: number) =>
   add(plane.origin, add(mul(plane.u, u), mul(plane.v, v)));
 export const toPlane = (plane: WorkPlane, p: Vec3): Vec2 => [
   dot(sub(p, plane.origin), plane.u),
@@ -177,9 +178,9 @@ export function unprojectOnPlane(
   screen: Vec2,
   original: Vec3,
   doc: DrawingDocument,
+  plane = doc.planes.find((p) => p.id === doc.view.planeId)!,
 ): Vec3 {
-  const plane = doc.planes.find((p) => p.id === doc.view.planeId)!,
-    p = project(original, doc),
+  const p = project(original, doc),
     a = project(add(original, plane.u), doc),
     b = project(add(original, plane.v), doc);
   const ux = a[0] - p[0],
@@ -848,7 +849,12 @@ function computeGeometry(doc: DrawingDocument, includeIncidence = true) {
         p = add(axis.origin,mul(axis.direction,c.parameter));
       }
       else if (c.type === "curveCenter") {
-        const curve = getCurve(c.curve), center = circleCenter(curve.equation);
+        const curve = getCurve(c.curve); let center = circleCenter(curve.equation);
+        if(!center&&id.startsWith(`${c.curve}-center`)){
+          const q=conicCoefficients(curve.equation);
+          if(q){const [a,b,c,d,e]=q,det=4*a*c-b*b;
+            if(Math.abs(det)>1e-12)center=[(b*e-2*c*d)/det,(b*d-2*a*e)/det];}
+        }
         if (!center) throw new Error("圆心暂时失效，方程需为有效圆");
         p = fromPlane(curve.frame??doc.planes.find(p => p.id === curve.planeId)!, ...center);
       }
@@ -863,7 +869,19 @@ function computeGeometry(doc: DrawingDocument, includeIncidence = true) {
       else if (c.type === "alias") p = resolve(c.point).p;
       else if(c.type === "rotation") {
         numeric.get(c.angle);const angle=numeric.numbers.get(c.angle);if(angle===undefined)throw new Error("翻折角暂时失效");
-        const axis=straightReference(c.axis);p=rotateAboutAxis(resolve(c.point).p,axis.a,axis.b,angle);
+        const axis=straightReference(c.axis);p=rotateAboutAxis(resolve(c.point).p,axis.a,axis.b,angle*(c.orientation??1));
+      }
+      else if(c.type === "projection") {
+        const source=resolve(c.point).p,target=c.target;
+        if(target.type==="plane"){
+          const frame=getPlane(target.plane),normal=unit(cross(frame.u,frame.v));
+          p=sub(source,mul(normal,dot(sub(source,frame.origin),normal)));
+        }else{
+          const {a,b}=target.type==="line"?straightReference(target.id):{a:resolve(target.points[0]).p,b:resolve(target.points[1]).p};
+          const direction=sub(b,a),length=dot(direction,direction);
+          if(length<1e-18)throw Error("垂足的参考直线退化");
+          p=add(a,mul(direction,dot(sub(source,a),direction)/length));
+        }
       }
       else if(c.type === "reflection") {
         const r=straightReference(c.axis);if(!r.a||!r.b)throw new Error("对称轴不是直线");
@@ -876,7 +894,12 @@ function computeGeometry(doc: DrawingDocument, includeIncidence = true) {
         const direction=add(unit(u),unit(v));if(norm(direction)<1e-9)throw new Error("平角没有唯一的内角平分方向");
         p=add(b,unit(direction));
       }
-      else if (c.type === "curveCoordinate") {
+      else if (c.type === "extremum") {
+        const curve = getCurve(c.curve);
+        const value = extremumPoint(curve,c.extremum);
+        if (!value) throw new Error("来源曲线在该位置没有极值点");
+        p = fromPlane(curve.frame ?? doc.planes.find(p => p.id === curve.planeId)!, ...value);
+      } else if (c.type === "curveCoordinate") {
         const curve = getCurve(c.curve);
         const candidates = coordinateOnCurve(curve, c.axis, c.value, doc);
         p = candidates[c.branch];
@@ -1156,6 +1179,7 @@ function geometryDependencies(obj: GeometryObject): string[] {
     const c = obj.construction;
     if (c.type === "free" || c.type === "origin" || c.type === "onAxis") return [];
     if (c.type === "constraint") return [c.set];
+    if(c.type==="projection")return [c.point,...(c.target.type==="plane"?planeDependencies(c.target.plane):c.target.type==="points"?c.target.points:[c.target.id])];
     if(c.type==="planeOffset")return [c.anchor,...planeDependencies(c.plane)];
     if(c.type==="planeOrigin"||c.type==="planeNormal")return planeDependencies(c.plane);
     if (c.type === "focus" || c.type === "vertex" || c.type === "curveCenter") return [c.curve];
@@ -1165,7 +1189,7 @@ function geometryDependencies(obj: GeometryObject): string[] {
     if (c.type === "angleDirection") return c.points;
     if (c.type === "division") return [c.a, c.b];
     if (c.type === "center") return c.points;
-    if (c.type === "curveCoordinate") return [c.curve];
+    if (c.type === "curveCoordinate" || c.type === "extremum") return [c.curve];
     if (c.type === "onPath") return [c.path];
     return [c.first, c.second];
   }
@@ -1237,6 +1261,20 @@ export function affectedObjects(doc: DrawingDocument, id: string): Set<string> {
   }
   return ids;
 }
+export function isCoordinateReference(doc:DrawingDocument,id:string) {
+  return !!doc.coordinateReferences?.some(reference=>reference.id===id);
+}
+
+export function assertCoordinateReferences(doc:DrawingDocument,geometry?:ReturnType<typeof resolveLocusGeometry>) {
+  if(!doc.coordinateReferences?.length)return;
+  const resolved=geometry??resolveLocusGeometry(doc);
+  for(const reference of doc.coordinateReferences){
+    const point=resolved.points.get(reference.id);
+    if(!point||norm(sub(point.p,reference.position))>1e-7)
+      throw Error(`坐标系参照点 ${point?.object?.symbol??point?.name??"已选点"} 的位置已固定`);
+  }
+}
+
 export function validateDrawing(input: unknown): DrawingDocument {
   const d = input as DrawingDocument;
   if (
@@ -1253,6 +1291,29 @@ export function validateDrawing(input: unknown): DrawingDocument {
     d.planes.length > 128
   )
     throw new Error("绘图文件格式无效或对象数量超限");
+  if (d.axisFontSize !== undefined && (!Number.isFinite(d.axisFontSize) || d.axisFontSize < 8 || d.axisFontSize > 96)) throw new Error("坐标轴字号无效");
+  if (d.axisLabelOffsets !== undefined && (!d.axisLabelOffsets || typeof d.axisLabelOffsets !== "object" || Array.isArray(d.axisLabelOffsets) ||
+    Object.entries(d.axisLabelOffsets).some(([key,value])=>!["x","y","z","u","v","O"].includes(key)||!vector(value,2)))) throw new Error("坐标轴标签位置无效");
+  if (d.hybrid!==undefined) {
+    const data=d.hybrid, ids=new Set<string>();
+    const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
+    const ref=(v:unknown,kind?:string)=>typeof v==='string'&&d.objects.some(o=>o?.id===v&&(!kind||o.kind===kind));
+    if (!data||typeof data.active!=='boolean'||!Array.isArray(data.conditions)||data.conditions.length>200)
+      throw Error('混合条件数据无效');
+    for (const c of data.conditions) {
+      if (!c||typeof c.id!=='string'||!c.id||ids.has(c.id)||typeof c.enabled!=='boolean'||
+        typeof c.source!=='string'||c.source.length>2048||typeof c.canonical!=='string'||c.canonical.length>8192||
+        !record(c.points)||!record(c.numbers)||Object.keys(c.points).length>150||Object.keys(c.numbers).length>100||
+        Object.values(c.points).some(p=>!p||!ref(p.id,p.index===undefined?'point':undefined)||
+          p.index!==undefined&&(!Number.isInteger(p.index)||p.index<0||p.index>3))||
+        Object.values(c.numbers).some(id=>!ref(id,'number'))||
+        (c.incidence&&(!Array.isArray(c.incidence.points)||!c.incidence.points.length||c.incidence.points.length>50||
+          c.incidence.points.some(id=>!ref(id,'point'))||!ref(c.incidence.object)||
+          c.incidence.diameter!==undefined&&(c.incidence.diameter!==true||c.incidence.points.length!==2))))
+        throw Error('混合条件引用无效，请先编辑或删除引用该对象的条件');
+      ids.add(c.id);
+    }
+  }
   if (new TextEncoder().encode(JSON.stringify(d)).length > 8 * 1024 * 1024)
     throw new Error("绘图文件不能超过 8 MB");
   const finite = (n: unknown) =>
@@ -1304,6 +1365,17 @@ export function validateDrawing(input: unknown): DrawingDocument {
           d.objects.some((q) => q.id !== o.id && q.symbol === o.symbol)))
     )
       throw new Error("对象身份、名称或样式无效");
+    if (o.hybridFrame!==undefined&&(!o.hybridFrame||!Array.isArray(o.hybridFrame.axes)||o.hybridFrame.axes.length!==3||
+      (o.hybridFrame.origin!==undefined&&!vector(o.hybridFrame.origin,3))||
+      !o.hybridFrame.axes.every(a=>vector(a,3)&&Math.abs(norm(a)-1)<1e-6)||
+      ![0,1,2].every(i=>Math.abs(dot(o.hybridFrame!.axes[i],o.hybridFrame!.axes[(i+1)%3]))<1e-6)||
+      !((o.kind==='line'&&vector(o.hybridFrame.values,4))||(o.kind==='polygon'&&vector(o.hybridFrame.values,3)))))
+      throw Error('空间对象自由度数据无效');
+    if (o.kind==='point'&&o.hybridAxes!==undefined&&(!Array.isArray(o.hybridAxes)||
+      o.hybridAxes.length>3||new Set(o.hybridAxes).size!==o.hybridAxes.length||o.hybridAxes.some(i=>![0,1,2].includes(i))||
+      o.construction?.type!=='free')) throw Error('点坐标自由度数据无效');
+    if (o.hybridVariable!==undefined&&(o.kind!=='number'||o.hybridVariable!==true)) throw Error('数值变量自由度数据无效');
+    if (o.literalSource !== undefined && (typeof o.literalSource !== "string" || o.literalSource.length > 8192)) throw new Error("定义原文无效");
     if(o.symbolHistory!==undefined&&(!Array.isArray(o.symbolHistory)||o.symbolHistory.length>20||o.symbolHistory.some(n=>typeof n!=="string"||!/^\w{1,120}$/.test(n))))throw new Error("曾用符号记录无效");
     if(o.recognitionItem!==undefined&&(typeof o.recognitionItem!=="string"||o.recognitionItem.length>128))throw new Error("题干来源标记无效");
     if (o.auxiliary !== undefined && typeof o.auxiliary !== "boolean")throw new Error("辅助对象标记无效");
@@ -1358,18 +1430,32 @@ export function validateDrawing(input: unknown): DrawingDocument {
             "origin", "focus", "vertex", "curveCenter", "onAxis",
             "alias", "reflection", "rotation", "angleDirection", "planeOffset", "planeOrigin", "planeNormal",
             "division",
+            "projection",
             "center",
-            "curveCoordinate",
+            "curveCoordinate", "extremum",
             "intersection",
             "onPath",
           ].includes(c.type) ||
           !vector(o.labelOffset, 2) ||
+          (o.labelOffsetFixed !== undefined && typeof o.labelOffsetFixed !== "boolean") ||
           typeof o.showName !== "boolean" ||
           (o.dot !== undefined && !["auto","show","hide"].includes(o.dot)) ||
           !["none", "full", "axes"].includes(o.coordinates)
         )
           throw new Error("点数据无效");
+        if (c.type === "extremum") {
+          const e = c.extremum;
+          if (!e || ![0,1].includes(e.axis) || (
+            e.type === "conic" ? !Number.isInteger(e.index) || e.index < 0 || e.index > 3 :
+            e.type === "implicit" ? !vector(e.seed,2) :
+            e.type === "parameter" ? !vector(e.interval,2) || e.interval[0] >= e.interval[1] || ![-1,1].includes(e.sign) :
+            true
+          )) throw new Error("极值点数据无效");
+        }
+        if (o.coordinateAxes !== undefined && (!Array.isArray(o.coordinateAxes) || o.coordinateAxes.length !== 3 || !o.coordinateAxes.every(v=>typeof v==="boolean"))) throw new Error("坐标标记选项无效");
+        if (o.coordinateOffsets !== undefined && (!Array.isArray(o.coordinateOffsets) || o.coordinateOffsets.length !== 3 || !o.coordinateOffsets.every(v=>vector(v,2)))) throw new Error("坐标标记位置无效");
         if(c.type === "vertex"&&(!Number.isInteger(c.index)||c.index<0||c.index>3))throw Error("顶点序号无效");
+        if(c.type === "rotation"&&c.orientation!==undefined&&c.orientation!==1&&c.orientation!==-1)throw Error("旋转方向无效");
         if (c.type === "focus" && (!Number.isInteger(c.index) || c.index < 0 || c.index > 1))
           throw new Error("焦点序号无效");
         if (c.type === "onAxis" && (!["x","y","z"].includes(c.axis) || !finite(c.parameter) ||
@@ -1455,6 +1541,10 @@ export function validateDrawing(input: unknown): DrawingDocument {
             throw new Error("参数曲线与参数区间无效");
           for(const s of [o.parametric.x,o.parametric.y]) parseExpression(replaceCoordinates(d,s,o.parameters?.references ?? {},()=>[1,1,1]),["t",...Object.keys(o.parameters?.references ?? {})]);
         }
+        if (o.limitSources && Object.entries(o.limitSources).some(([key,value])=>!["xMin","xMax","yMin","yMax"].includes(key) ||
+          typeof value!=="string" || value.length>2048)) throw new Error("曲线范围原文无效");
+        if (o.preset?.sources && Object.entries(o.preset.sources).some(([key,value])=>!["h","k","a","b","angle"].includes(key) ||
+          typeof value!=="string" || value.length>2048)) throw new Error("曲线参数原文无效");
         if(o.limits && (Object.values(o.limits).some(v=>v!==undefined&&!finite(v)) ||
           (o.limits.xMin!==undefined && o.limits.xMax!==undefined && o.limits.xMin>=o.limits.xMax) ||
           (o.limits.yMin!==undefined && o.limits.yMax!==undefined && o.limits.yMin>=o.limits.yMax))) throw new Error("曲线取值范围无效");
@@ -1539,7 +1629,7 @@ export function validateDrawing(input: unknown): DrawingDocument {
         if(o.measurement && (!["length","angle","area","perimeter"].includes(o.measurement.type)||!Array.isArray(o.measurement.references)||o.measurement.references.length<1||o.measurement.references.length>3||!planeIds.has(o.measurement.planeId)))throw new Error("度量参数无效");
         if(o.measurement) {
           const m=o.measurement;
-          if(m.type==="angle"&&m.references.length!==3||
+          if(m.type==="angle"&&m.references.length!==3||m.rightAngle!==undefined&&(m.rightAngle!==true||m.type!=="angle")||
             m.arcRadius!==undefined&&(!finite(m.arcRadius)||m.arcRadius<4||m.arcRadius>500)||
             m.angleName!==undefined&&(typeof m.angleName!=="string"||!m.angleName.trim()||m.angleName.length>100)||
             m.angleDisplay!==undefined&&!["both","name","value"].includes(m.angleDisplay))throw new Error("角度标记参数无效");
@@ -1622,6 +1712,10 @@ export function validateDrawing(input: unknown): DrawingDocument {
     else throw new Error("不支持的平面定义");
   };
   if(d.coordinateOriginId!==undefined&&!pointRef(d.coordinateOriginId))throw new Error("坐标原点引用无效");
+  if(d.coordinateReferences!==undefined&&(!Array.isArray(d.coordinateReferences)||
+    new Set(d.coordinateReferences.map(reference=>reference?.id)).size!==d.coordinateReferences.length||
+    d.coordinateReferences.some(reference=>!reference||!pointRef(reference.id)||!vector(reference.position,3))))
+    throw Error("坐标系参照点必须保留在图中");
   for (const o of d.objects) {
     let refs: string[] = [];
     if(o.body!==undefined) {
@@ -1633,14 +1727,22 @@ export function validateDrawing(input: unknown): DrawingDocument {
       throw new Error("数值引用的数值或点不存在");
     if (o.kind === "point") {
       const c = o.construction;
-      if(c.type==="planeOffset") {validPlane(c.plane);if(!pointRef(c.anchor)||!vector(c.offset,3))throw Error('平行平面来源无效');}
+      if(c.type==="projection"){
+        const target=c.target;
+        if(!pointRef(c.point)||!target)throw Error("垂足来源无效");
+        if(target.type==="plane")validPlane(target.plane);
+        else if(target.type==="line"){if(!lineRef(target.id)||objects.get(target.id)?.kind==="curve")throw Error("垂足需要直线");}
+        else if(target.type!=="points"||!Array.isArray(target.points)||target.points.length!==2||
+          target.points[0]===target.points[1]||!target.points.every(pointRef))throw Error("垂足参考线需要两个不同的点");
+      }
+      else if(c.type==="planeOffset") {validPlane(c.plane);if(!pointRef(c.anchor)||!vector(c.offset,3))throw Error('平行平面来源无效');}
       else if(c.type==="planeOrigin"||c.type==="planeNormal")validPlane(c.plane);
       else if(c.type === "constraint") {
         const set=objects.get(c.set);
         if(set?.kind!=="solutionSet"||!set.problem.points.includes(c.point))throw new Error("约束点引用无效");
       } else if (c.type === "focus" || c.type === "vertex" || c.type === "curveCenter") {
         if (objects.get(c.curve)?.kind !== "curve") throw new Error("焦点引用的曲线不存在");
-      } else if (c.type === "curveCoordinate") {
+      } else if (c.type === "curveCoordinate" || c.type === "extremum") {
         if (objects.get(c.curve)?.kind !== "curve")
           throw new Error("曲线点引用的曲线不存在");
       } else if (c.type === "onPath") {

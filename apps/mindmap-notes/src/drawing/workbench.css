@@ -703,3 +703,30 @@
 .expression-solution-set .expression-meta>button{opacity:1!important}
 /* Tree sections are list rows, not padded property panels. */
 .draw-expressions .expression-tree-set,.draw-expressions .expression-tree-group{padding:0;margin:0}
+
+.hybrid-conditions { display: grid; gap: .35rem; padding: .5rem .65rem; }
+.hybrid-condition { display: flex; align-items: center; gap: .35rem; min-width: 0; }
+.hybrid-condition > .expression-content { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: text; }
+.hybrid-condition-actions { display: flex; flex: none; align-items: center; gap: .3rem; white-space: nowrap; }
+.hybrid-condition-actions label { display: flex; align-items: center; gap: .2rem; font-size: 12px; }
+.hybrid-condition-actions input { margin: 0; }
+.drawing-app .hybrid-condition-remove { padding: 0; width: 22px; min-height: 22px; line-height: 1; font-size: 16px; }
+.hybrid-condition form { display: flex; flex: 1; gap: .3rem; min-width: 0; }
+.hybrid-condition form input { flex: 1; min-width: 0; }
+.hybrid-condition form button { flex: none; }
+.hybrid-shape-confirm { display: flex; gap: .35rem; flex-wrap: wrap; }
+.hybrid-shape-confirm label, .hybrid-shape-confirm input { width: 100%; }
+.hybrid-handle { fill: #fff; stroke: #336eb1; stroke-width: 2; cursor: move; }
+
+.coordinate-mark-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.draw-svg [data-axis-label], .draw-svg [data-coordinate-axis] {
+  cursor: move;
+}
+.hybrid-conditions details{max-width:100%;overflow:auto;margin:6px 0}
+.hybrid-conditions table{border-collapse:collapse;font-size:12px;width:100%}
+.hybrid-conditions th,.hybrid-conditions td{text-align:left;padding:4px 6px;border-bottom:1px solid #d8e3db;vertical-align:top}
+.hybrid-conditions td code{white-space:normal;overflow-wrap:anywhere}

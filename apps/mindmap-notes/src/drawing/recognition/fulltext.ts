@@ -19,6 +19,7 @@ function groupEnd(s:string,start:number){
 export function normalizeMathNotation(value:string):string {
  // Text inside a LaTeX text command is prose, including any English words.
  const texts:string[]=[];let s=value.replace(/\\(?:text|mathrm|operatorname)\{[^{}]*\}/g,t=>`\uE000${texts.push(t)-1}\uE001`);
+ s=s.replace(/[’‘′＇]/g,String.fromCharCode(39)).replace(/″/g,String.fromCharCode(39).repeat(2)).replace(/‴/g,String.fromCharCode(39).repeat(3));
  s=s.replace(/[−–]/g,'-').replace(/＝/g,'=').replace(/√/g,'\\sqrt').replace(/([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g,t=>`^{${[...t].map(c=>supers.indexOf(c)).join('')}}`).replace(/([₀₁₂₃₄₅₆₇₈₉]+)/g,t=>`_{${[...t].map(c=>subs.indexOf(c)).join('')}}`);
  s=s.replace(/[ΓΔΘΛΞΠΣΦΨΩαβγδεθλμνξπρστφψω△∆∠⊥∥∣≤≥≠≈∞·×÷∈∉∪∩]/g,c=>`\\${symbols[c]} `).replace(/°/g,'^{\\circ}');
  s=s.replace(/\b([A-Za-z])(\d+)\b/g,'$1_{$2}').replace(/_(\d+|[A-Za-z])/g,'_{$1}');
@@ -39,7 +40,7 @@ export function normalizeMathNotation(value:string):string {
 function mathToken(s:string):string|undefined {
  const command=s.match(/^\\[A-Za-z]+\*?/)?.[0];if(command)return command;
  const word=s.match(/^[A-Za-z]+/)?.[0];if(word)return word.length===1||/^[A-Z]{2,12}$/.test(word)||functions.has(word)?word:undefined;
- return s.match(/^(?:\d+(?:\.\d+)?|[ΓΔΘΛΞΠΣΦΨΩαβγδεθλμνξπρστφψω√△∆∠⊥∥∣≤≥≠≈∞·×÷∈∉∪∩°⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]|[+\-−–=<>*/^_{}()[\]|,':]|[ \t]+)/)?.[0];
+ return s.match(/^(?:\d+(?:\.\d+)?|[ΓΔΘΛΞΠΣΦΨΩαβγδεθλμνξπρστφψω√△∆∠⊥∥∣≤≥≠≈∞·×÷∈∉∪∩°⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]|[+\-−–=<>*/^_{}()[\]|,':’‘′＇″‴]|[ \t]+)/)?.[0];
 }
 function formatPlain(s:string){
  let out='';
@@ -51,7 +52,7 @@ function formatPlain(s:string){
   let end=at,token:string|undefined;
   while((token=mathToken(s.slice(end)))){if(end>at&&/[ \t]/.test(s[end-1])&&/^[A-D][.．、]/.test(s.slice(end)))break;end+=token.length;}
   if(end===at){const word=s.slice(at).match(/^[A-Za-z]+/)?.[0]??s[at];out+=word;at+=word.length;continue;}
-  let raw=s.slice(at,end).replace(/[ \t,':+*/=<>^_-]+$/,'');
+  let raw=s.slice(at,end).replace(/[ \t,:+*/=<>^_-]+$/,'');
   // An unmatched closing parenthesis belongs to the surrounding sentence.
   for(const [open,close]of [['(',')'],['[',']'],['{','}']])while(raw.endsWith(close)&&raw.split(close).length>raw.split(open).length)raw=raw.slice(0,-1).trimEnd();
   if(!raw){out+=s[at++];continue;}
@@ -91,4 +92,4 @@ export function questionMathWarnings(text:string):string[]{
  }return warnings.slice(0,20);
 }
 
-export const fulltextMathRules=String.raw`全文排版协议（仅 paragraphs.text 与可读说明，不适用于 source）：所有数学字母、对象名称、参数和公式必须在 $…$ 或 $$…$$ 内，中文叙述、题号、小问号和选项标签在外。包括单独的点名、线名、希腊字母、下标，不能只给长公式加定界符。示例：椭圆 $\Gamma$，点 $A,B,C$，直线 $AC$，短轴长为 $2\sqrt{3}$，斜率分别为 $k_1,k_2,k_3$，$\triangle ABC$ 的重心是原点 $O$。公式中用 \sqrt{3}、\frac{1}{2}、\Gamma、\triangle、\perp、\parallel，不能混入裸写的 √3、Γ、△ABC、k1。保留原有数学含义、顺序、所有题文；不求解、不补写、不将待求内容当已知。不要嵌套 $；JSON 中反斜线必须正确转义。返回前逐段检查是否仍有数学字母或公式落在定界符外。`;
+export const fulltextMathRules=String.raw`保留数学名称的撇号与下标，例如 A'、B''、A_{1}。全文排版协议（仅 paragraphs.text 与可读说明，不适用于 source）：所有数学字母、对象名称、参数和公式必须在 $…$ 或 $$…$$ 内，中文叙述、题号、小问号和选项标签在外。包括单独的点名、线名、希腊字母、下标，不能只给长公式加定界符。示例：椭圆 $\Gamma$，点 $A,B,C$，直线 $AC$，短轴长为 $2\sqrt{3}$，斜率分别为 $k_1,k_2,k_3$，$\triangle ABC$ 的重心是原点 $O$。公式中用 \sqrt{3}、\frac{1}{2}、\Gamma、\triangle、\perp、\parallel，不能混入裸写的 √3、Γ、△ABC、k1。保留原有数学含义、顺序、所有题文；不求解、不补写、不将待求内容当已知。不要嵌套 $；JSON 中反斜线必须正确转义。返回前逐段检查是否仍有数学字母或公式落在定界符外。`;

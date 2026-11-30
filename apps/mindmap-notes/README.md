@@ -1,6 +1,6 @@
 # 枝间 · Mindgrove
 
-> 本目录也包含独立 Mathdraw 的源工程。继续数学绘图项目请先读 [Mathdraw 项目接续指南](../数学绘图/项目接续.md)；产品启动器、发布脚本和产物位于同级 `数学绘图/`。
+> 本目录也包含独立 Mathdraw 的源工程。继续数学绘图项目请先读 [Mathdraw 项目接续指南](../项目接续.md)；产品启动器、发布脚本和产物位于上一级 `数学绘图/`。
 
 macOS / Windows 本地笔记桌面程序。React、Tauri 2、Rust；应用界面和公式字体全部随安装包提供，运行时不启动本地网站服务。
 
@@ -186,7 +186,7 @@ macOS `.app` 输出：`src-tauri/target/release/bundle/macos/Mindgrove.app`；Ma
 - 原点 O 使用普通点名逻辑，立体模式隐藏坐标轴时仍可显示、拖动、切换点名。旧原点在首次载入新版时恢复默认点名；之后的点名选择正常保存。
 - 点的自动圆点规则：两条或以上可见路径经过，或位于有限线段/向量的端点、射线起点时隐藏；单条路径内部和孤立点显示。无限直线的两个定义点不当作端点。在点属性中可以覆盖为“始终显示/始终隐藏”，随源文件保存；选中手柄不受影响。
 - 新增定义输入命令前两个字母后自动补全，支持定义左侧的命名。唯一匹配显示灰色斜体尾部，Tab 采纳并进入参数括号；多个匹配显示候选列表，可点击或用上下键、Tab/Enter 选择。Esc 先关闭自动提示，中文组词时暂停补全。
-- Windows 打包入口：`数学绘图/打包数学绘图Windows.cmd`；详细说明见 [Windows 打包说明](../数学绘图/scripts/README-windows-packaging.md)。脚本默认生成独立 Mathdraw 的 x64 NSIS 安装 EXE 和程序 EXE，可选择同时打包 Mindgrove。
+- Windows 打包入口：`数学绘图/打包数学绘图Windows.cmd`；详细说明见 [Windows 打包说明](../scripts/README-windows-packaging.md)。脚本默认生成独立 Mathdraw 的 x64 NSIS 安装 EXE 和程序 EXE，可选择同时打包 Mindgrove。
 
 ### 建系吸附、法向量与截面（0.2.4）
 

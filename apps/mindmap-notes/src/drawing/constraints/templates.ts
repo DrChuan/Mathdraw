@@ -25,6 +25,17 @@ export function declarationLabel(d:ShapeDeclaration) {
   if(roundDeclaration(d.shape))return shapeNames[d.shape];
   return `${d.variant==="regular"?"正":d.variant==="right"?"直":""}${d.base.length}${shapeNames[d.shape]}`;
 }
+export function polyhedralConditionSources(shape:"prism"|"pyramid"|"frustum",variant:DeclarationVariant,base:string[],top:string[],apex:string) {
+  const order=shape==="pyramid"?[apex,...base]:[...base,...top];
+  const sources=[`${shape}(${order.join(", ")})`];
+  if(variant==="regular")sources.push(`regularPolygon(${base.join(", ")})`);
+  if(shape==="prism"&&variant!=="general")sources.push(`perpendicular(${base[0]} ${top[0]}, ${base.slice(0,3).join(" ")})`);
+  if(variant==="regular"&&shape!=="prism") {
+    const end=(i:number)=>shape==="pyramid"?apex:top[i];
+    for(let i=1;i<base.length;i++)sources.push(`equal(${base[0]} ${end(0)}, ${base[i]} ${end(i)})`);
+  }
+  return sources;
+}
 export function declarationProblem(d:ShapeDeclaration):ConstraintProblem {
   if(roundDeclaration(d.shape)) {
     const [o,a]=d.base,ordered=d.shape==="sphere"?[o,a]:d.shape==="cone"?[o,d.apex,a]:[o,d.top[0],a,...(d.shape==="coneFrustum"?[d.top[1]]:[])];
@@ -45,14 +56,7 @@ export function declarationProblem(d:ShapeDeclaration):ConstraintProblem {
     if(d.shape==="pyramid")segments.push([d.apex,d.base[i]]);
     else segments.push([d.top[i],d.top[(i+1)%n]],[d.base[i],d.top[i]]);
   }
-  const order=d.shape==="pyramid"?[d.apex,...d.base]:[...d.base,...d.top];
-  const sources=[`${d.shape}(${order.join(", ")})`];
-  if(d.variant==="regular")sources.push(`regularPolygon(${d.base.join(", ")})`);
-  if(d.shape==="prism"&&d.variant!=="general")sources.push(`perpendicular(${d.base[0]} ${d.top[0]}, ${d.base.slice(0,3).join(" ")})`);
-  if(d.variant==="regular"&&d.shape!=="prism") {
-    const end=(i:number)=>d.shape==="pyramid"?d.apex:d.top[i];
-    for(let i=1;i<n;i++)sources.push(`equal(${d.base[0]} ${end(0)}, ${d.base[i]} ${end(i)})`);
-  }
+  const sources=polyhedralConditionSources(d.shape as 'prism'|'pyramid'|'frustum',d.variant,d.base,d.top,d.apex);
   const problem={points,segments,conditions:sources.map(s=>parseCondition(s,points))};validateProblem(problem);return problem;
 }
 /** Prepare the full declaration before touching UI state, including draft validation. */

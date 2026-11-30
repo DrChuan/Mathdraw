@@ -39,7 +39,7 @@ export function planarContext(doc:DrawingDocument,editableCanvasInputs=false):Pl
 export function unknownFields(o:GeometryObject):string[] {
   if(o.kind==='number'&&!Object.keys(o.references).length)return ['value'];
   if(o.kind==='point'&&o.construction.type==='free'&&!o.parameters)return ['x','y'];
-  if(o.kind==='curve'&&o.preset&&!o.parameters)return Object.keys(o.preset).filter(n=>n!=='type').map(n=>'preset.'+n);
+  if(o.kind==='curve'&&o.preset&&!o.parameters)return (['h','k','a','b','angle'] as const).map(n=>'preset.'+n);
   if(o.kind==='curve'&&o.circle?.type==='centerRadius'&&!o.parameters)return ['circle.radius'];
   return [];
 }
@@ -51,9 +51,10 @@ export function unknownValue(d:DrawingDocument,o:GeometryObject,field:string) {
 export function setUnknown(d:DrawingDocument,u:PlanarUnknown,value:number) {
   const o=d.objects.find(o=>o.id===u.object);if(!o)throw Error('待求对象不存在');
   if(o.kind==='point'&&o.construction.type==='free'){
+    delete o.literalSource;
     const plane=coordinatePlane(d),p=toPlane(plane,o.construction.position),n=cross(plane.u,plane.v),depth=dot(sub(o.construction.position,plane.origin),n);p[u.field==='x'?0:1]=value;o.construction={type:'free',position:add(fromPlane(plane,...p),mul(n,depth))};
   }else if(o.kind==='number'){o.value=value;o.expression=String(value);o.references={};}
-  else {const [parent,key]=u.field.split('.');(o as unknown as Record<string,Record<string,unknown>>)[parent][key]=value;}
+  else {delete o.literalSource;const [parent,key]=u.field.split('.');if(o.kind==='curve'&&o.preset?.sources&&parent==='preset')delete o.preset.sources[key as keyof typeof o.preset.sources];(o as unknown as Record<string,Record<string,unknown>>)[parent][key]=value;}
 }
 export function applyValues(context:PlanarContext,values:Record<string,number>={}) {
   const d=structuredClone(context.document);
@@ -128,7 +129,7 @@ export function installPlanarSolution(doc:DrawingDocument,set:DrawingSolutionSet
   const pointNamesById=new Map(d.objects.filter(o=>o.kind==='point').map(o=>[o.id,objectSymbol(o)]));
   const current=new Map(doc.objects.map(o=>[o.id,o]));
   const previous=current.get(set.id),motion=previous?.kind==='solutionSet'&&previous.problem===set.problem;
-  d.objects=d.objects.map(o=>{const old=current.get(o.id);return old?{...o,style:old.style,hidden:old.hidden,locked:old.locked,...(motion?{name:old.name,symbol:old.symbol}:{}),...(o.kind==='number'&&old.kind==='number'?{slider:old.slider}:{}),...(o.kind==='point'&&old.kind==='point'?{dot:old.dot,showName:old.showName,coordinates:old.coordinates,labelOffset:old.labelOffset}:{})}:o;});
+  d.objects=d.objects.map(o=>{const old=current.get(o.id);return old?{...o,style:old.style,hidden:old.hidden,locked:old.locked,...(motion?{name:old.name,symbol:old.symbol}:{}),...(o.kind==='number'&&old.kind==='number'?{slider:old.slider}:{}),...(o.kind==='point'&&old.kind==='point'?{dot:old.dot,showName:old.showName,coordinates:old.coordinates,coordinateAxes:old.coordinateAxes,coordinateOffsets:old.coordinateOffsets,labelOffset:old.labelOffset,labelOffsetFixed:old.labelOffsetFixed}:{})}:o;});
   const memberIds=new Set([...(problem.planar?.document.objects.map(o=>o.id)??[]),...doc.objects.filter(o=>o.constraintSet===set.id).map(o=>o.id)]);
   const sourceSymbols=new Map(d.objects.map(o=>[pointNamesById.get(o.id)??objectSymbol(o),o]));
   for(const name of problem.points){const o=sourceSymbols.get(name);if(o?.kind!=='point')continue;

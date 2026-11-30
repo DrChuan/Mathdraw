@@ -155,7 +155,7 @@ describe("projection and ink", () => {
       ]).paths.every((p) => p.width === 2),
     ).toBe(true);
   });
-  it("uses closed, concave filled arrowheads in exports", () => {
+  it("uses closed, filled arrowheads in exports", () => {
     expect(
       arrowData([
         [0, 0],

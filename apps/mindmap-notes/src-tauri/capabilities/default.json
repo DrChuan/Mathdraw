@@ -3,7 +3,8 @@
   "identifier": "main",
   "windows": [
     "main",
-    "drawing"
+    "drawing",
+    "slides"
   ],
   "permissions": [
     "core:default",

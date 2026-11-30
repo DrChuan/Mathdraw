@@ -1,3 +1,4 @@
+import {geometryNameSource} from "../geometryNames";
 import {defaultStyle} from '../types';
 import {splitArguments} from '../model';
 import {isVariableSymbol,numericFunctions} from '../symbols';
@@ -18,7 +19,11 @@ export function addLessonInput(context:PlanarContext,source:string,points:string
   const rows=source.split(/[\n;；]+/).map(s=>s.trim().replace(/＝/g,'=')).filter(s=>s&&!s.startsWith('#'));
   if(!rows.length)throw Error('请先录入题目条件');
   if(rows.length>200)throw Error('一次最多录入 200 行');
-  for(const [index,row]of rows.entries())try{
+  for(const [index,raw]of rows.entries())try{
+    const symbols=[...points,...next.document.objects.map(objectSymbol)];
+    const numeric=raw.match(/^([a-z]+[0-9]+)\s*=\s*(?:\?|[+-]?\d)/);
+    if(numeric) symbols.push(numeric[1]);
+    const row=geometryNameSource(raw,symbols);
     const lineEquation=row.match(/^直线\s+([A-Za-z][A-Za-z0-9_]*)\s*[:：](.+)$/);
     const conic=row.match(/^(椭圆|双曲线|抛物线)\s+([A-Za-z][A-Za-z0-9_]*)(?:\s+([xy]))?(?:\s+参数\s+([A-Za-z][A-Za-z0-9_]*),([A-Za-z][A-Za-z0-9_]*),([A-Za-z][A-Za-z0-9_]*),([A-Za-z][A-Za-z0-9_]*))?$/);
     const distinct=row.match(/^([A-Za-z][A-Za-z0-9_]*)\s*(?:!=|≠)\s*([A-Za-z][A-Za-z0-9_]*)$/);
@@ -48,7 +53,7 @@ export function addLessonInput(context:PlanarContext,source:string,points:string
     else if(/^([A-Za-z][A-Za-z0-9_]*)\s*=/.test(row)&&(()=>{const n=row.match(/^([A-Za-z][A-Za-z0-9_]*)/)![1];return (isVariableSymbol(n)||n==='e')&&!next.document.objects.some(o=>objectSymbol(o)===n)&&!points.includes(n)&&(()=>{try{return entity(n,[...new Set([...points,...contextPoints(next)])]).length!==2;}catch{return true;}})();})())add(row);
     else if(/^vectorRelation\s*\(/.test(row))equation(row);
     else{const parsed=parsePlanarInput(row,[...new Set([...points,...contextPoints(next)])],curves);conditions.push(...parsed.conditions);next.equations.push(...parsed.equations);}
-  }catch(e){throw Error(`第 ${index+1} 行「${row}」：${(e as Error).message}`);}
+  }catch(e){throw Error(`第 ${index+1} 行「${raw}」：${(e as Error).message}`);}
   if(next.equations.length+conditions.length>200)throw Error('最多支持 200 条条件');
   next.automaticSearch=true;
   return {context:next,conditions,points:[...new Set([...points,...contextPoints(next)])]};

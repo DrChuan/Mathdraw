@@ -18,7 +18,12 @@ export interface WorkPlane {
   v: Vec3;
 }
 interface ObjectBase {
+  literalSource?: string;
   recognitionItem?: string;
+  hybridFrame?: { axes: Vec3[]; values: number[]; origin?: Vec3 };
+  hybridHelper?: string;
+  hybridVariable?: true;
+  hybridShape?: string;
   id: string;
   name: string;
   hidden?: boolean;
@@ -40,8 +45,14 @@ interface ObjectBase {
     fields: Record<string, string | { coordinates: string[]; planeId?: string; direction?: boolean }>;
   };
 }
+export type Extremum =
+  | { type: "conic"; axis: 0 | 1; index: number }
+  | { type: "parameter"; axis: 0 | 1; interval: Vec2; sign: 1 | -1 }
+  | { type: "implicit"; axis: 0 | 1; seed: Vec2 };
 export type PointConstruction =
-  | { type:"rotation"; point:string;axis:string;angle:string }
+  | { type: "extremum"; curve: string; extremum: Extremum }
+  | { type:"projection"; point:string; target:{type:"line"; id:string}|{type:"points"; points:[string,string]}|{type:"plane"; plane:DrawingPlaneSource} }
+  | { type:"rotation"; point:string;axis:string;angle:string;orientation?:1|-1 }
   | { type:"planeOffset"; plane:DrawingPlaneSource; anchor:string; offset:Vec3 }
   | { type: "planeOrigin"; plane: DrawingPlaneSource }
   | { type: "planeNormal"; plane: DrawingPlaneSource }
@@ -73,10 +84,15 @@ export type PointConstruction =
 export interface DrawingPoint extends ObjectBase {
   kind: "point";
   dot?: "auto" | "show" | "hide";
+  hybridAxes?: number[];
+  hybridFace?: true;
   construction: PointConstruction;
   showName: boolean;
   coordinates: "none" | "full" | "axes";
   labelOffset: Vec2;
+  labelOffsetFixed?: boolean;
+  coordinateAxes?: [boolean, boolean, boolean];
+  coordinateOffsets?: [Vec2, Vec2, Vec2];
 }
 export interface DrawingSegment extends ObjectBase {
   kind: "segment" | "vector" | "line";
@@ -134,6 +150,7 @@ export interface DrawingCurve extends ObjectBase {
   locusRangeDescription?:string;
   parametric?: { x: string; y: string; tMin: number; tMax: number };
   limits?: { xMin?: number; xMax?: number; yMin?: number; yMax?: number };
+  limitSources?: Partial<Record<"xMin"|"xMax"|"yMin"|"yMax",string>>;
   /** Resolved spatial curve plane; runtime only. */
   frame?: WorkPlane;
   circle?: {
@@ -148,6 +165,7 @@ export interface DrawingCurve extends ObjectBase {
     a: number;
     b: number;
     angle: number;
+    sources?: Partial<Record<"h"|"k"|"a"|"b"|"angle",string>>;
   };
   range: [number, number, number, number];
   followView?: boolean;
@@ -186,6 +204,7 @@ export interface DrawingLabel extends ObjectBase {
     planeId: string;
     /** Screen-space radius; omitted in older drawings. */
     arcRadius?: number;
+    rightAngle?: true;
     angleName?: string;
     angleDisplay?: "both" | "name" | "value";
   };
@@ -233,7 +252,19 @@ export interface DrawingView {
   grid: boolean;
   camera?: Pose;
 }
+export interface HybridCondition {
+  scalar?: true;
+  id: string;
+  source: string;
+  enabled: boolean;
+  canonical: string;
+  points: Record<string, {id: string; index?: number}>;
+  numbers: Record<string, string>;
+  incidence?: { points: string[]; object: string; diameter?: true };
+}
+
 export interface DrawingDocument {
+  hybrid?: { active: boolean; conditions: HybridCondition[]; exact?: { signature:string; labels?:Record<string,string>; result?:import('./constraints/exactSystem').ExactSystemResult; unsupported:string[] } };
   schemaVersion: 1 | 2 | 3 | 4;
   type: "mindgrove-mathdraw";
   id: string;
@@ -243,8 +274,11 @@ export interface DrawingDocument {
   planes: WorkPlane[];
   edgeStyles: Record<string, LineMode>;
   lineWidth?: number;
+  axisFontSize?: number;
+  axisLabelOffsets?: Partial<Record<"x" | "y" | "z" | "u" | "v" | "O", Vec2>>;
   coordinateFrame?: { origin: Vec3; x: Vec3; y: Vec3; zSign: 1 | -1 };
   coordinateOriginId?: string;
+  coordinateReferences?: { id: string; position: Vec3 }[];
   view: DrawingView;
   output: {
     width: number;

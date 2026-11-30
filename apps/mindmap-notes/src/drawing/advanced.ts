@@ -44,7 +44,7 @@ export function pointConstrainedToCurve(doc:DrawingDocument,point:string,curve:s
   if(seen.has(point))return false;seen.add(point);
   const o=doc.objects.find(o=>o.id===point);if(o?.kind!=="point")return false;
   const c=o.construction;
-  return c.type==="onPath"?c.path===curve:c.type==="curveCoordinate"?c.curve===curve:c.type==="alias"?pointConstrainedToCurve(doc,c.point,curve,seen):false;
+  return c.type==="onPath"?c.path===curve:(c.type==="curveCoordinate"||c.type==="extremum")?c.curve===curve:c.type==="alias"?pointConstrainedToCurve(doc,c.point,curve,seen):false;
 }
 export function tangentCandidates(curve:DrawingCurve,p:Vec2,atCurvePoint=false):{point:Vec2;direction:Vec2}[] {
   // Geometry is resolved for previews, normalization and rendering as well as dragging.

@@ -1,6 +1,8 @@
+import { visibleDrawingEdges } from "./visibleEdges";
+import {faceConstruction} from './hybridGeometry';
 import {pickablePoints} from './pointPicking';
 import { constraintHidden, selectedBranch } from "./constraints/document";
-import { angleMark, defaultAngleRadius } from "./angleMark";
+import { angleMark, defaultAngleRadius, rightAngleMark } from "./angleMark";
 import { locusPaths, displayableLocus } from "./constraints/loci";
 import { world } from "./constraints/math";
 import type {
@@ -27,6 +29,7 @@ import {
   coordinateAxis,
   pointObject,
   planeFromPoints,
+  viewRay,
 } from "./geometry";
 import type { CurveResult } from "./curves";
 import { equation } from "./expression";
@@ -38,8 +41,8 @@ import { axisId, axisReference } from "./axes";
 import { nearestParameter } from "./parametric";
 export type Tool =
   | "normal" | "fold" | "section3" | "sectionLines" | "sectionLinePoint"
-  | "reflect" | "tangent" | "perpendicularTangent" | "locus" | "length" | "angle" | "area" | "perimeter" | "angleBisector" | "angleBisectorLine"
-  | "select"
+  | "reflect" | "tangent" | "perpendicularTangent" | "locus" | "length" | "angle" | "rightAngle" | "area" | "perimeter" | "angleBisector" | "angleBisectorLine"
+  | "select" | "extremum"
   | "point"
   | "segment"
   | "line"
@@ -88,6 +91,7 @@ export function rejectLastPoint(state: ToolState): ToolState {
 export function toolStep(state: ToolState): string {
   const n = state.points.length,
     t = state.tool;
+  if(t==="extremum")return "将指针移到曲线极值点附近，吸附后点击创建";
   if(t==="normal")return "请选择平面面；也可使用新增定义 Normal(A,B,C)";
   if(t==="fold")return state.base?"请选择旋转轴（直线、坐标轴或多边形边）；默认创建 90° 滑块":"请选择需要翻折的多边形或三角形";
   if(t.startsWith("section"))return !state.base?"请选择要截取的几何体":t==="section3"?`请选择截平面的第 ${n+1} 个点（共三个）`:t==="sectionLines"?`请选择第 ${state.references.length+1} 条共面直线或边`:!state.references.length?"请选择截平面上的直线或边":"请选择直线外的一个点";
@@ -97,7 +101,7 @@ export function toolStep(state: ToolState): string {
   if(t === "locus")return n ? "请选择依赖主动点的从动点" : "请选择沿线或曲线运动的主动点";
   if(t === "area"||t === "perimeter")return "请选择三角形、多边形或圆";
   if(t === "length")return n ? "请选择第二个点" : "请选择线段或两个点来度量长度";
-  if(t === "angle"||t === "angleBisector"||t === "angleBisectorLine")return ["请选择角的第一条边上的点","请选择角的顶点","请选择角的第二条边上的点"][n];
+  if(t === "angle"||t === "rightAngle"||t === "angleBisector"||t === "angleBisectorLine")return ["请选择角的第一条边上的点","请选择角的顶点","请选择角的第二条边上的点"][n];
   if (t === "select")
     return "点击选择 · Shift 多选 · Alt 点击选择重合点 · 空白拖动框选 · 空格或中键平移";
   if (t === "point") return "点击放置点；吸附时建立关联，按 Alt 临时忽略";
@@ -300,14 +304,11 @@ export function hitTest(
           position: p.p,
         });
     }
-  for (const e of geometry.edges) {
-    if (!visible(e.owner)) continue;
+  for (const e of visibleDrawingEdges(doc, geometry)) {
     const a = geometry.points.get(e.a),
       b = geometry.points.get(e.b);
     if (!a || !b) continue;
     const obj = geometry.objects.get(e.owner);
-    if (doc.edgeStyles[e.id] === "hidden" || obj?.style.line === "hidden")
-      continue;
     const found = nearestOnSegment(
       q,
       screenPoint(doc, size, a.p),
@@ -362,6 +363,18 @@ export function hitTest(
   }
   for (const obj of geometry.objects.values())
     if (obj.kind === "label" && visible(obj.id) && !geometry.errors.has(obj.id)) {
+      if(obj.measurement?.rightAngle){
+        const points=obj.measurement.references.map(id=>geometry.points.get(id)?.p);
+        if(obj.style.line!=="hidden"&&points.every((p):p is Vec3=>!!p)){
+          const mark=rightAngleMark(points[0],points[1],points[2],(obj.measurement.arcRadius??14)/doc.view.scale);
+          if(mark){
+            const [a,b,c]=mark.map(p=>screenPoint(doc,size,p));
+            const d=Math.min(nearestOnSegment(q,a,b).distance,nearestOnSegment(q,b,c).distance);
+            if(d<=8)hits.push({kind:"object",id:obj.id,owner:obj.id,distance:d});
+          }
+        }
+        continue;
+      }
       if(obj.measurement?.type==="angle"&&obj.style.line!=="hidden") {
         const m=obj.measurement,ps=m.references.map(id=>geometry.points.get(id)?.p),plane=doc.planes.find(p=>p.id===m.planeId);
         if(ps.every((p):p is Vec3=>!!p)&&plane) {
@@ -464,10 +477,10 @@ export function pointOnPath(
   path: string,
   position: Vec3,
   previous?: number,
+  geometry = resolveGeometry(doc),
 ): DrawingPoint["construction"] {
   if(doc.objects.find(o=>o.id===path)?.kind === "spatialLocus")throw new Error("请拖动此轨迹对应的条件动点；新增关联点请在条件解集中声明");
-  const geometry = resolveGeometry(doc),
-    curve = geometry.curves.get(path);
+  const curve = geometry.curves.get(path);
   if (curve) {
     if(curve.locusInput)throw new Error("数值轨迹仅用于显示，请在来源构造上创建关联点");
     const plane = curve.frame??doc.planes.find((p) => p.id === curve.planeId)!,
@@ -567,6 +580,15 @@ export function snapPoint(
       };
     } catch {}
   }
+  if (spatial && doc.hybrid?.active) {
+    const face=hits.find(h=>h.kind==='face'&&h.vertices&&h.vertices.length>=3);
+    if (face?.vertices) try {
+      const plane=planeForHit(doc,face);
+      const screen:Vec2=[(q[0]-size[0]/2)/doc.view.scale+doc.view.center[0],(q[1]-size[1]/2)/doc.view.scale+doc.view.center[1]];
+      const position=unprojectOnPlane(screen,plane.origin,doc,plane);
+      return {position,hint:'面上点（建立关联）',construction:faceConstruction(doc,face.vertices,position)};
+    } catch { /* Edge-on and degenerate surfaces fall through to the workplane. */ }
+  }
   // Only blank-space creation needs to invert the current workplane. A
   // highlighted spatial edge also works when that plane is viewed edge-on.
   const p = canvasPoint(doc, size, q);
@@ -613,6 +635,7 @@ export function stagedPoint(
   o.symbol = nextSymbol(all, "point");
   o.name = o.symbol;
   if (snap.construction) o.construction = snap.construction;
+  if (doc.dimension==='3d'&&doc.hybrid?.active&&o.construction.type==='planeOffset') o.hybridFace=true;
   return { id: o.id, state: { ...state, staged: [...state.staged, o] } };
 }
 export function selectRectangle(
@@ -651,6 +674,44 @@ export function selectRectangle(
     )
     .map((o) => o.id);
 }
+export function baseFacesAt(doc:DrawingDocument, hits:Hit[], size:Vec2, cursor:Vec2):Hit[] {
+  const screen:Vec2=[(cursor[0]-size[0]/2)/doc.view.scale+doc.view.center[0],
+    (cursor[1]-size[1]/2)/doc.view.scale+doc.view.center[1]];
+  const towardViewer=viewRay(doc);
+  const candidates:{hit:Hit;depth:number}[]=[];
+  const seen=new Set<string>();
+  for(const hit of hits){
+    if(hit.kind!=="face")continue;
+    try{
+      const plane=planeForHit(doc,hit);
+      const at=unprojectOnPlane(screen,plane.origin,doc,plane);
+      const distance=dot(at,towardViewer);
+      // Different representations of the same face share its geometric outline.
+      const key=JSON.stringify(hit.vertices!.map(id=>resolveGeometry(doc).points.get(id)!.p.map(n=>Math.round(n*1e8))).sort());
+      if (!seen.has(key)) { seen.add(key); candidates.push({hit,depth:distance}); }
+    }catch{/* Edge-on faces cannot be picked by their interior. */}
+  }
+  return candidates.sort((a,b)=>b.depth-a.depth).map(entry=>entry.hit);
+}
+
+export function frontFaceAt(doc:DrawingDocument, hits:Hit[], size:Vec2, cursor:Vec2):Hit|undefined {
+  return baseFacesAt(doc,hits,size,cursor)[0];
+}
+
+export function cameraForBase(doc:DrawingDocument,hit:Hit) {
+  const plane=planeForHit(doc,hit);
+  const geometry=resolveGeometry(doc);
+  const normal=unit(cross(plane.u,plane.v));
+  const body=geometry.objects.get(hit.owner)?.body??hit.owner;
+  const mesh=geometry.meshes.find(m=>m.id===body);
+  const distances=mesh?.vertices.map(p=>dot(sub(p,plane.origin),normal))??[];
+  const inward=distances.some(d=>d>1e-8)&&distances.every(d=>d>=-1e-8)?1:
+    distances.some(d=>d<-1e-8)&&distances.every(d=>d<=1e-8)?-1:undefined;
+  const currentUp=doc.view.camera?.z??[0,0,1];
+  const z=mul(normal,inward??(dot(currentUp,normal)<0?-1:1));
+  return {origin:plane.origin,x:plane.u,y:cross(z,plane.u),z};
+}
+
 export function planeForHit(doc: DrawingDocument, hit: Hit): WorkPlane {
   const r = resolveGeometry(doc),
     vertices = hit.vertices;
@@ -682,7 +743,7 @@ export function acceptPoint(
   const points = [...state.points, id],
     counts: Partial<Record<Tool, number>> = {
       point: 1,
-      locus:2, length:2, angle:3, angleBisector:3, angleBisectorLine:3, tangent:1,
+      locus:2, length:2, angle:3, rightAngle:3, angleBisector:3, angleBisectorLine:3, tangent:1,
       segment: 2,
       line: 2,
       vector: 2,
@@ -719,10 +780,11 @@ export function wantsPoint(s:ToolState):boolean {
  if(s.tool==="parallel"||s.tool==="perpendicular")return s.points.length===0;
  if(s.tool==="pyramid")return !!s.base;
  if(s.tool==="axes")return s.points.length<2||!!s.axisPlane;
- return ["point","segment","line","vector","triangle","polygon","circle","circleRadius","circle3","midpoint","divide","bisector","plane3","text","length","angle","angleBisector","angleBisectorLine","locus"].includes(s.tool);
+ return ["point","segment","line","vector","triangle","polygon","circle","circleRadius","circle3","midpoint","divide","bisector","plane3","text","length","angle","rightAngle","angleBisector","angleBisectorLine","locus"].includes(s.tool);
 }
 export function toolTarget(s:ToolState):string {
  const n=s.points.length,t=s.tool;
+ if(t==="extremum")return "曲线极值点";
  if(t==="fold")return s.base?"旋转轴":"需要翻折的多边形";
  if(t==="normal")return "平面面";
  if(t.startsWith("section"))return !s.base?"要截取的几何体":t==="section3"?`截平面的第 ${n+1} 个点`:t==="sectionLines"?`第 ${s.references.length+1} 条直线或边`:s.references.length?"直线外的点":"直线或边";
@@ -734,7 +796,7 @@ export function toolTarget(s:ToolState):string {
  if(t==="area"||t==="perimeter")return "三角形、多边形或圆";
  if(t==="intersect")return s.references.length?"第二个图形":"交叉处或第一个图形";
  if(t==="circle"||t==="circleRadius")return n?"圆上一点":"圆心";
- if(t==="angle"||t==="angleBisector"||t==="angleBisectorLine")return ["角第一条边上的点","角的顶点","角第二条边上的点"][n]??"角";
+ if(t==="angle"||t==="rightAngle"||t==="angleBisector"||t==="angleBisectorLine")return ["角第一条边上的点","角的顶点","角第二条边上的点"][n]??"角";
  if(t==="planeFace"||((t==="prism"||t==="pyramid")&&!s.base))return "底面或几何体的平面面";
  if(t==="prism")return "高度或侧棱方向";
  if(t==="pyramid")return "棱锥顶点";

@@ -30,7 +30,7 @@
 - `数学绘图/产物/windows/Mathdraw_…_x64-setup.exe`：安装程序。
 - `数学绘图/产物/windows/mathdraw.exe`：单独启动的程序文件，需要已安装 WebView2 Runtime。
 - `数学绘图/产物/windows/build-info.json`：本次成功输出的路径、构建时间、Node 版本与 SHA-256。
-- 加 `-IncludeNotes` 时，Mindgrove 对应输出在 `枝间/产物/windows/`。
+- 加 `-IncludeNotes` 时，Mindgrove 对应输出在 `数学绘图/app/产物/windows/`。
 
 脚本在命令失败或输出缺失时停止，不把旧文件报告成本轮成功构建。输出没有代码签名。
 
@@ -41,7 +41,7 @@
 交叉打包的核心调用如下，需要先准备对应工具并加入 PATH：
 
 ```sh
-XWIN_ARCH=x86_64 XWIN_CACHE_DIR="$PWD/数学绘图/.build-cache/xwin" npm --prefix 枝间 run bundle:drawing -- --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
+XWIN_ARCH=x86_64 XWIN_CACHE_DIR="$PWD/数学绘图/.build-cache/xwin" npm --prefix 数学绘图/app run bundle:drawing -- --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
 ```
 
 本次 NSIS 安装在项目缓存；通过启动包装脚本显式指定 NSISDIR，避免打包器覆盖它后读取错误的内置路径。Homebrew 当前配方名为 makensis。

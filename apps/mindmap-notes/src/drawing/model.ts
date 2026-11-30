@@ -1,3 +1,7 @@
+import {geometryNameSource} from "./geometryNames";
+import { convexHullFaces } from "./convexHull";
+import { conditionFaces } from "./constraints/faces";
+import { rightAngleMark } from "./angleMark";
 import { definitionInput, annotationArgument } from "./input";
 import { locusDomain, locusDriver } from "./locus";
 import { tangentCandidates, pointConstrainedToCurve } from "./advanced";
@@ -30,7 +34,7 @@ import { exactNumber } from "./exactNumber";
 import { groupClosedFaces } from "./polyhedra";
 import { displayableLocus } from "./constraints/loci";
 import { foldPolygon } from "./fold";
-import { refreshDeclaredCurves,restoreConstraintPoints,restoreConditionSurfaces,constraintBinding } from "./constraints/document";
+import { refreshDeclaredCurves,restoreConstraintPoints,restoreConditionSurfaces,constraintBinding,constraintHidden } from "./constraints/document";
 const reserved = new Set([
   "x",
   "y",
@@ -102,7 +106,7 @@ export function normalizeDrawing(input: DrawingDocument): DrawingDocument {
   }
   // Construction handles stay private and are collected when their result is replaced/deleted.
   for(let pass=0;pass<128;pass++) {
-    const usedIds=new Set([...doc.objects.flatMap(dependencies),...(doc.coordinateOriginId?[doc.coordinateOriginId.split(":")[0]]:[])]),before=doc.objects.length;
+    const usedIds=new Set([...doc.objects.flatMap(dependencies),...(doc.coordinateOriginId?[doc.coordinateOriginId.split(":")[0]]:[]),...(doc.coordinateReferences??[]).map(ref=>ref.id.split(":")[0])]),before=doc.objects.length;
     doc.objects=doc.objects.filter(o=>!o.auxiliary||usedIds.has(o.id));
     if(before===doc.objects.length)break;
   }
@@ -238,8 +242,23 @@ export function definition(doc: DrawingDocument, obj: GeometryObject): string {
     symbol = obj.symbol ?? obj.name;
   if(obj.kind === "solutionSet")return `${symbol} = ConstraintSet(${obj.problem.points.join(", ")})`;
   if(obj.kind === "spatialLocus")return `${symbol} = SpatialLocus(${ref(obj.set)}, ${JSON.stringify(obj.point)})`;
+  if(obj.hybridFrame)return `${obj.kind==='line'?'直线':'平面'}${obj.name}`;
+  if (obj.kind==='point'&&obj.hybridAxes&&obj.construction.type==='free') {
+    const field=obj.parameters?.fields['construction.position'];
+    const coordinates=typeof field==='object'?field.coordinates.map(s=>renderReferences(doc,s,obj.parameters!.references)):
+      obj.construction.position.map(n=>exactNumber(n).source);
+    return `${symbol} = (${coordinates.map((s,i)=>obj.hybridAxes!.includes(i)?'?':s).join(', ')})`;
+  }
   if (obj.kind === "number") return `${symbol} = ${renderReferences(doc, obj.expression, obj.references)}`;
   if (obj.parameters) return `${symbol}${obj.kind === "curve" && !obj.circle ? ": " : " = "}${renderReferences(doc, obj.parameters.source, obj.parameters.references)}`;
+  if (obj.literalSource) {
+    // Rebuild geometric references from IDs after a rename.
+    if (obj.kind==="curve" && obj.circle?.type==="centerRadius") {
+      const radius=splitArguments(obj.literalSource.slice(obj.literalSource.indexOf("(")+1,-1))[1];
+      if (radius) return `${symbol} = Circle(${ref(obj.circle.points[0])}, ${radius})`;
+    }
+    return `${symbol} = ${obj.literalSource}`;
+  }
   let value = "";
   const planeArgs=(p:DrawingPlaneSource):string=>p.type==="points"?p.points.map(ref).join(", "):p.type==="lines"?p.lines.map(ref).join(", "):p.type==="linePoint"?`${ref(p.line)}, ${ref(p.point)}`:p.type==="polygon"?ref(p.polygon):JSON.stringify(p.planeId);
   if (obj.kind === "point") {
@@ -256,6 +275,11 @@ export function definition(doc: DrawingDocument, obj: GeometryObject): string {
       const p = doc.dimension === "2d" ? c.position.slice(0, 2) : c.position;
       value = `(${p.map(n=>exactNumber(n).source).join(", ")})`;
     } else if (c.type === "alias") value = `Point(${ref(c.point)})`;
+    else if(c.type==="projection"){
+      const target=c.target;
+      value=target.type==="plane"?`ProjectToPlane(${ref(c.point)}, ${planeArgs(target.plane)})`:
+        `ProjectToLine(${ref(c.point)}, ${target.type==="line"?ref(target.id):target.points.map(ref).join(", ")})`;
+    }
     else if(c.type === "reflection") value=`Reflect(${ref(c.point)}, ${ref(c.axis)})`;
     else if(c.type === "rotation") value=`Rotate(${ref(c.point)}, ${ref(c.axis)}, ${ref(c.angle)})`;
     else if(c.type === "angleDirection") value=`AngleDirection(${c.points.map(ref).join(", ")})`;
@@ -268,6 +292,12 @@ export function definition(doc: DrawingDocument, obj: GeometryObject): string {
       value = `${{ centroid: "Centroid", circumcenter: "Circumcenter", orthocenter: "Orthocenter", incenter: "Incenter" }[c.center]}(${c.points.map(ref).join(", ")})`;
     else if (c.type === "intersection")
       value = `Intersect(${ref(c.first)}, ${ref(c.second)}, ${c.branch + 1})`;
+    else if (c.type === "extremum") {
+      const e = c.extremum;
+      const args = e.type === "conic" ? String(e.index+1) :
+        e.type === "implicit" ? e.seed.join(", ") : [...e.interval,e.sign].join(", ");
+      value = `Extremum(${ref(c.curve)}, "${e.type}", ${e.axis+1}, ${args})`;
+    }
     else if (c.type === "curveCoordinate")
       value = `Point${c.axis.toUpperCase()}(${ref(c.curve)}, ${fmt(c.value)}, ${c.branch + 1})`;
     else
@@ -298,7 +328,7 @@ export function definition(doc: DrawingDocument, obj: GeometryObject): string {
       value = `${c.type === "threePoint" ? "Circle3" : c.type === "incircle" ? "Incircle" : "Circle"}(${c.points.map(ref).join(", ")}${c.type === "centerRadius" ? `, ${fmt(c.radius!)}` : ""})`;
     } else return `${symbol}: ${obj.equation}`;
   } else if (obj.kind === "label")
-    value = obj.measurement ? `${{length:"Length",angle:"Angle",area:"Area",perimeter:"Perimeter"}[obj.measurement.type]}(${obj.measurement.references.map(ref).join(", ")})` : `Text(${JSON.stringify(obj.text)}, (${obj.position.map(fmt).join(", ")}))`;
+    value = obj.measurement ? `${{length:"Length",angle:obj.measurement.rightAngle?"RightAngle":"Angle",area:"Area",perimeter:"Perimeter"}[obj.measurement.type]}(${obj.measurement.references.map(ref).join(", ")})` : `Text(${JSON.stringify(obj.text)}, (${obj.position.map(fmt).join(", ")}))`;
   else if (obj.kind === "solid") {
     const c = obj.construction;
     if (!c)
@@ -318,6 +348,7 @@ export function definition(doc: DrawingDocument, obj: GeometryObject): string {
   return `${symbol} = ${value}`;
 }
 export const commandCatalog = [
+  ["Extremum", "极值点", 'Extremum(C,"conic",2,1)'],
   ["CylinderByPoints","按点定义圆柱","底面圆心, 顶面圆心, 底面圆上一点"],
   ["ConeByPoints","按点定义圆锥","底面圆心, 顶点, 底面圆上一点"],
   ["FrustumByPoints","按点定义圆台","底面圆心, 顶面圆心, 底面圆上一点, 顶面圆上一点"],
@@ -326,10 +357,13 @@ export const commandCatalog = [
   ["Normal", "平面法向量", "平面多边形，或三个点；留空使用当前工作平面"],
   ["Section", "几何体截面", "几何体，三点 / 两条直线 / 直线与点"],
   ["Reflect", "轴对称", "图形, 对称轴"],
+  ["ProjectToLine", "直线垂足", "点, 直线；或点, 直线上两点"],
+  ["ProjectToPlane", "平面垂足", "点, 平面；或点, 平面上三点"],
   ["Tangent", "过点切线", "曲线, 点, 可选序号"],
   ["PerpendicularTangent", "垂直切线", "曲线, 参考直线, 可选序号"],
   ["Locus", "轨迹", "主动点, 从动点, 可选起点, 可选终点"],
   ["Length", "长度", "线段 或 两个点"],
+  ["RightAngle", "直角标记", "点, 顶点, 点"],
   ["Angle", "角度", "点, 顶点, 点"],
   ["Area", "面积", "三角形、多边形或圆"],
   ["Perimeter", "周长", "三角形、多边形或圆"],
@@ -370,7 +404,7 @@ export const commandCatalog = [
   ["Incenter", "内心", "三角形，或三个点"],
   ["Prism", "棱柱", "底面, 侧棱向量"],
   ["Pyramid", "棱锥", "底面, 顶点"],
-  ["Polyhedron", "闭合多面体", "四个或更多构成闭合外壳的平面多边形"],
+  ["Polyhedron", "闭合多面体", "四个或更多凸多面体顶点，或构成闭合外壳的平面多边形"],
   ["Circumsphere", "外接球", "多面体，或四个以上顶点"],
   ["Insphere", "内切球", "多面体"],
   ["Text", "文字", '"内容", (x,y,z)'],
@@ -390,7 +424,8 @@ export function resolveReference(doc: DrawingDocument, text: string): string {
   const axisCall=text.trim().match(/^Axis\("([xyz])",\s*"([^"]+)"\)$/);
   if(axisCall) return axisId(axisCall[1] as "x"|"y"|"z",axisCall[2]);
   const trimmed = text.trim(),
-    object = doc.objects.find((o) => o.symbol === trimmed || o.id === trimmed);
+    object = doc.objects.find(o => o.symbol === trimmed || o.id === trimmed) ??
+      doc.objects.find(o => o.symbol && geometryNameSource(o.symbol) === geometryNameSource(trimmed));
   if (object) return object.id;
   const virtual = trimmed.match(
     /^([A-Za-z][A-Za-z0-9_]*)\.(vertex|edge)\((\d+)\)$/,
@@ -453,6 +488,15 @@ export function applyDefinition(
     throw new Error("此对象由条件解集管理，请打开“编辑条件”修改，避免破坏关联");
   let text = definitionInput(source.trim()).replace(/([A-Za-z])_\{([A-Za-z0-9]+)\}/g,"$1_$2 ");
   if (!text) throw new Error("请输入定义");
+  const protectedSymbols=doc.objects.flatMap(o=>o.symbol?[o.symbol]:[]);
+  const assignmentName=text.match(/^([a-z]+[0-9]+)\s*=\s*(.+)$/);
+  if (assignmentName) {
+    const body=assignmentName[2], call=singleFunctionCall(body)?.[1];
+    if (!body.startsWith("(") && (!call || numericFunctions.has(call.toLowerCase()))) protectedSymbols.push(assignmentName[1]);
+  }
+  text=geometryNameSource(text,protectedSymbols);
+  if(!replaceId&&validSymbol(text)&&isVariableSymbol(text)&&!doc.objects.some(o=>o.symbol===text))
+    text=`${text}=1`;
   let requested: string | undefined;
   const assignment = text.match(
     /^([A-Za-z][A-Za-z0-9_]*)\s*([=:])\s*([\s\S]+)$/,
@@ -668,6 +712,12 @@ export function applyDefinition(
       objects=candidates.slice(0,32).map((_c,i)=>({...makeCurve(),name:"切线",autoFoci:false,planeId:original.planeId,equation:"0",derived:{type:"tangent" as const,curve,point:p,branch:i}}));
       if(args[2])objects=objects.filter((_o,i)=>i===scalar(args[2])-1);
       if(!objects.length)throw new Error("没有该序号的切线");
+    } else if(name==="ProjectToLine"||name==="ProjectToPlane"){
+      if(args.length<2)throw Error("请选择投影点和参考线或平面");
+      const source=point(args[0]),rest=args.slice(1);
+      if(name==="ProjectToPlane")objects=[makePoint({type:"projection",point:source,target:{type:"plane",plane:planeSource(rest)}})];
+      else if(rest.length===1)objects=[makePoint({type:"projection",point:source,target:{type:"line",id:ref(rest[0])}})];
+      else objects=[makePoint({type:"projection",point:source,target:{type:"points",points:argsPoint(rest,2) as [string,string]}})];
     } else if(name === "Reflect") {
       count(2);const id=ref(args[0]),axis=ref(args[1]),source=geometry.objects.get(id),edge=geometry.edges.find(e=>e.id===axis);
       if(!edge && !((geometry.curves.get(axis) && !geometry.curves.get(axis)!.parametric && isLineEquation(geometry.curves.get(axis)!.equation))))throw new Error("请选择直线、坐标轴或直边作为对称轴");
@@ -683,6 +733,11 @@ export function applyDefinition(
         if(!["line","segment","vector","triangle","polygon"].includes(target.kind))throw new Error("当前对象不支持轴对称");
         objects=[target,...helpers];
       }
+    } else if(name==="RightAngle"){
+      const refs=argsPoint(args,3),[a,b,c]=refs.map(id=>geometry.points.get(id)!.p);
+      if(!rightAngleMark(a,b,c,1))throw Error("所选角当前不是直角");
+      objects=[{id:crypto.randomUUID(),kind:"label",name:"直角标记",text:"",position:[0,0,0],style:defaultStyle(),
+        measurement:{type:"angle",rightAngle:true,references:refs,planeId:plane.id}}];
     } else if(["Length","Angle","Area","Perimeter"].includes(name)) {
       if(name === "Angle")count(3);else if(name !== "Length")count(1);else if(args.length!==1&&args.length!==2)throw new Error("长度需要一条线段或两个点");
       const refs=name === "Angle"||args.length===2?args.map(point):[ref(args[0])];
@@ -841,6 +896,20 @@ export function applyDefinition(
         );
         if (!objects.length) throw new Error("没有该序号的交点");
       }
+    } else if (name === "Extremum") {
+      const curve = ref(args[0]??""), axis = scalar(args[2]??"")-1;
+      if (axis !== 0 && axis !== 1) throw Error("极值方向应为 1 或 2");
+      if (args.length<4) throw Error("极值定义无效");
+      const mode = args[1]?.replace(/^"|"$/g,"");
+      if (mode === "conic" && args.length===4) {
+        objects = [makePoint({type:"extremum",curve,extremum:{type:mode,axis,index:scalar(args[3])-1}})];
+      } else if (mode === "implicit" && args.length===5) {
+        objects = [makePoint({type:"extremum",curve,extremum:{type:mode,axis,seed:[scalar(args[3]),scalar(args[4])]}})];
+      } else if (mode === "parameter" && args.length===6) {
+        const sign = scalar(args[5]);
+        if (sign!==1 && sign!==-1) throw Error("极值类型应为 1 或 -1");
+        objects = [makePoint({type:"extremum",curve,extremum:{type:mode,axis,interval:[scalar(args[3]),scalar(args[4])],sign}})];
+      } else throw Error("极值定义无效");
     } else if (name === "PointX" || name === "PointY") {
       if (args.length < 2 || args.length > 3)
         throw new Error("请输入曲线、坐标和可选序号");
@@ -888,10 +957,35 @@ export function applyDefinition(
         }),
       ];
     } else if(name === "Polyhedron") {
-      if(args.length<4)throw new Error("闭合多面体至少需要四个面");
-      const faces=args.map(ref);
-      for(const id of faces){const face=doc.objects.find(o=>o.id===id);if(!face||!["polygon","triangle"].includes(face.kind))throw new Error("多面体需要平面多边形作为面");if(face.body&&face.body!==old?.id)throw new Error("所选面已经属于一个多面体，请编辑该多面体");}
-      const solid=solidObject("prism");solid.construction={type:"faces",faces};objects=[solid];
+      if(args.length<4)throw new Error("闭合多面体至少需要四个顶点或四个面");
+      const ids=args.map(ref);
+      const solid=solidObject("prism");
+      if(ids.every(id=>geometry.points.has(id))){
+        const boundaryKey=(points:string[])=>JSON.stringify(points.map((id,i)=>
+          JSON.stringify([id,points[(i+1)%points.length]].sort())).sort());
+        const existing=new Map(doc.objects.flatMap(o=>
+          (o.kind==="polygon"||o.kind==="triangle")&&!o.hidden&&o.id!==old?.id&&(!o.body||o.body===old?.id)
+            ? [[boundaryKey(o.points),o.id] as const] : []));
+        const added:GeometryObject[]=[];
+        const faces=convexHullFaces(ids.map(id=>geometry.points.get(id)!.p)).map(loop=>{
+          const points=loop.map(i=>ids[i]);
+          const previous=existing.get(boundaryKey(points));
+          if(previous)return previous;
+          const id=crypto.randomUUID();
+          added.push({id,kind:"polygon",name:"多面体的面",points,auxiliary:true,style:defaultStyle()});
+          return id;
+        });
+        solid.construction={type:"faces",faces};
+        objects=[solid,...added];
+      }else{
+        for(const id of ids){
+          const face=doc.objects.find(o=>o.id===id);
+          if(!face||(face.kind!=="polygon"&&face.kind!=="triangle"))throw Error("请输入全部顶点或闭合外壳的所有面");
+          if(face.body&&face.body!==old?.id)throw Error("所选面已经属于一个多面体，请编辑该多面体");
+        }
+        solid.construction={type:"faces",faces:ids};
+        objects=[solid];
+      }
     } else if (name === "Prism" || name === "Pyramid") {
       count(2);
       const s = solidObject(name === "Prism" ? "prism" : "pyramid"),
@@ -995,6 +1089,13 @@ export function applyDefinition(
     return { ...o, parameters: { source: body, references: { ...references }, fields: structuredClone(fields) } };
   });
   if(objects[0] && ["Reflect","AngleBisector","AngleBisectorLine"].includes(callName??""))objects[0]={...objects[0],parameters:{source:text,references:{...references},fields:{}}};
+  // Keep the literal even when a constant has no dependency to bind.
+  if (/sqrt|√/.test(text) && objects.length===1) {
+    const object=objects[0];
+    if (!object.parameters && object.kind!=="number" && (object.kind!=="curve" || object.circle || object.parametric)) {
+      objects[0]={...object,literalSource:text};
+    }
+  }
   if (old && objects.length > 1 && !objects.some(o=>o.auxiliary)) {
     const same = objects.find(
       (o) =>
@@ -1033,8 +1134,10 @@ export function applyDefinition(
         constraintSet: old.constraintSet,
         constraintPointName: old.constraintPointName,
         constraintFace: old.constraintFace,
+        hybridVariable: result.kind==='number'&&old.kind==='number'&&!Object.keys(result.references).length?old.hybridVariable:undefined,
+        hybridShape: old.hybridShape,
         body: old.body,
-        ...(result.kind === "curve" && old.kind === "curve" ? {limits:old.limits,range:old.range,followView:old.followView} : {}),
+        ...(result.kind === "curve" && old.kind === "curve" ? {limits:old.limits,limitSources:old.limitSources,range:old.range,followView:old.followView} : {}),
         ...(result.kind === "solid" && old.kind === "solid" && old.basis ? {basis:old.basis} : {}),
         ...(result.kind === "line" && old.kind === "line" && result.relation && old.relation ? {relation:{...result.relation,showRightAngle:old.relation.showRightAngle}} : {}),
         ...(result.kind === "label" && old.kind === "label" && result.measurement?.type === "angle" && old.measurement?.type === "angle" ? {
@@ -1046,23 +1149,61 @@ export function applyDefinition(
               showName: old.showName,
               dot: old.dot,
               coordinates: old.coordinates,
+              coordinateAxes: old.coordinateAxes,
+              coordinateOffsets: old.coordinateOffsets,
               labelOffset: old.labelOffset,
+              labelOffsetFixed: old.labelOffsetFixed,
             }
           : {}),
       };
     return result;
   });
-  const next = normalizeDrawing({
+  let next = normalizeDrawing({
     ...doc,
     objects: old
       ? [...doc.objects.map((o) => (o.id === old.id ? objects[0] : o)),...objects.slice(1)]
       : [...doc.objects, ...objects],
   });
+  const newSegment=objects.find(o=>o.kind==="segment");
+  if(newSegment?.kind==="segment"&&!allowUnresolved)next=addClosedSegmentFaces(next,newSegment.points);
   const resolved = resolveGeometry(next);
   for (const o of objects)
     if (!allowUnresolved&&resolved.errors.has(o.id)) throw new Error(resolved.errors.get(o.id));
   return next;
 }
+function addClosedSegmentFaces(doc:DrawingDocument,ends:[string,string]):DrawingDocument {
+  const geometry=resolveGeometry(doc);
+  const key=(ids:string[])=>JSON.stringify([...ids].sort());
+  const segments=new Map<string,[string,string]>();
+  for(const object of doc.objects){
+    if(object.hidden||constraintHidden(geometry.objects,object)||geometry.errors.has(object.id))continue;
+    if(object.kind==='segment'&&object.points.every(id=>geometry.points.has(id)))segments.set(key(object.points),object.points);
+    if((object.kind==='polygon'||object.kind==='triangle')&&object.points.length>=3&&object.points.every(id=>geometry.points.has(id))){
+      for(const [i,a] of object.points.entries()){
+        const b=object.points[(i+1)%object.points.length];
+        segments.set(key([a,b]),[a,b]);
+      }
+    }
+  }
+  const points=new Set(ends);
+  let changed=true;
+  while(changed){
+    const count=points.size;
+    for(const [a,b] of segments.values())if(points.has(a)||points.has(b)){points.add(a);points.add(b);}
+    changed=points.size!==count;
+  }
+  const connected=[...segments.values()].filter(([a,b])=>points.has(a)&&points.has(b));
+  if(connected.length<points.size||points.size<3)return doc;
+  const positions=Object.fromEntries([...points].map(id=>[id,geometry.points.get(id)!.p]));
+  const existing=new Set(doc.objects.flatMap(o=>o.kind==="polygon"||o.kind==="triangle"?[key(o.points)]:[]));
+  const faces=conditionFaces({points:[...points],segments:connected,conditions:[]},positions,true)
+    .filter(loop=>!existing.has(key(loop))&&loop.some((id,i)=>key([id,loop[(i+1)%loop.length]])===key(ends)));
+  if(!faces.length)return doc;
+  return normalizeDrawing({...doc,objects:[...doc.objects,...faces.map(points=>({
+    id:crypto.randomUUID(),kind:"polygon" as const,name:"多边形",points,style:defaultStyle(),
+  }))]});
+}
+
 export function sourceIds(doc: DrawingDocument, id: string) {
   const obj = doc.objects.find((o) => o.id === id);
   return obj ? [...new Set(dependencies(obj).map((id) => axisReference(id) ? id : id.split(":")[0]))] : [];

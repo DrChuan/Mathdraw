@@ -1,3 +1,4 @@
+import {existingGeometryName,geometryNameSource} from "../geometryNames";
 import {validateRecognition} from '../recognition/model';
 import { scalarRelation } from './scalarRelations';
 import { angleDegrees,angleKinds,parseTrigCondition } from "./angles";
@@ -8,8 +9,8 @@ import { constraintKinds, type Condition, type ConstraintKind, type ConstraintPr
 
 import {conditionLabels} from "./catalog";
 export {conditionLabels,conditionExamples} from "./catalog";
-export function pointNames(source:string,maximum=50):string[] {
-  const names=source.trim().split(/[\s,，;；]+/).filter(Boolean);
+export function pointNames(source:string,maximum=50,existing:string[]=[]):string[] {
+  const names=source.trim().split(/[\s,，;；]+/).filter(Boolean).map(name=>geometryNameSource(name,existing));
   if(!names.length||names.length>maximum||names.some(s=>s.length>64||!/^[A-Za-z][A-Za-z0-9_]*$/.test(s))||new Set(names).size!==names.length)
     throw new Error(`请声明 1～${maximum} 个不重复点名，如 A B C P；点名使用字母、数字和下标`);
   return names;
@@ -23,20 +24,36 @@ export function entity(source:string,names:string[]):string[] {
   }
   if(/[A-Za-z]\s*\(/.test(source))throw Error(`不支持的图形引用“${source}”，请使用顶点或 Triangle/Polygon/Line 等引用`);
   source=source.replace(/[()]/g,"");
-  if(names.includes(source))return [source];
+  const whole=existingGeometryName(source,names);
+  if (whole) return [whole];
   const explicit=source.split(/[\s,，]+/).filter(Boolean);
-  if(explicit.length>1) {if(explicit.some(n=>!names.includes(n)))throw new Error(`引用了未声明的点：${source}`);return explicit;}
+  if (explicit.length>1) return explicit.map(part=>{
+    const name=existingGeometryName(part,names);
+    if (!name) throw Error(`引用了未声明的点：${part}`);
+    return name;
+  });
   if(source.length>2048)throw new Error("条件中的对象引用过长");
-  const memo=new Map<number,string[][]>([[source.length,[[]]]]);
-  for(let offset=source.length-1;offset>=0;offset--) {
-    const tails:string[][]=[];
-    for(const n of names)if(source.startsWith(n,offset)) {
-      for(const tail of memo.get(offset+n.length)??[]) {tails.push([n,...tail]);if(tails.length>=2)break;}
-      if(tails.length>=2)break;
+  const split=(text:string,spellings:readonly (readonly [string,string])[])=>{
+    const memo=new Map<number,string[][]>([[text.length,[[]]]]);
+    for(let offset=text.length-1;offset>=0;offset--) {
+      const tails:string[][]=[];
+      for(const [spelling,name] of spellings) {
+        if (!text.startsWith(spelling,offset)) continue;
+        for(const tail of memo.get(offset+spelling.length)??[]) {
+          tails.push([name,...tail]);
+          if(tails.length>=2)break;
+        }
+        if(tails.length>=2)break;
+      }
+      memo.set(offset,tails);
     }
-    memo.set(offset,tails);
-  }
-  const choices=memo.get(0)??[];
+    return memo.get(0)??[];
+  };
+  // Prefer the exact spellings saved in older drawings, then try their
+  // textbook aliases. Always return the original keys used by the solver.
+  let choices=split(source,names.map(name=>[name,name] as const));
+  if (!choices.length) choices=split(geometryNameSource(source),
+    names.map(name=>[geometryNameSource(name),name] as const));
   if(choices.length!==1)throw new Error(`无法唯一识别“${source}”，请用空格分隔点名`);
   return choices[0];
 }
@@ -50,7 +67,7 @@ export function validateCondition(c:Condition,names:string[],curves?:ConstraintC
     !Array.isArray(c.refs)||c.refs.some(r=>!Array.isArray(r)||r.some(p=>!names.includes(p))||new Set(r).size!==r.length))throw new Error("条件数据或点引用无效");
   if(c.coefficientSources!==undefined&&(!Array.isArray(c.coefficientSources)||c.coefficientSources.length!==c.coefficients?.length||c.coefficientSources.some((source,i)=>typeof source!=='string'||source.length>2048||Math.abs(scalar(source)-c.coefficients![i])>1e-10*Math.max(1,Math.abs(c.coefficients![i])))))throw Error('向量系数源码与数值不一致');
   const sizes=c.refs.map(r=>r.length).join(",");
-  const expected:Partial<Record<ConstraintKind,string>>={pointLineDistance:"1,2",pointPlaneDistance:"1,3",distance:"2",equal:"2,2",ratio:"2,2",lineAngle:"2,2",vertexAngle:"1,1,1",linePlaneAngle:"2,3",dihedral:"2,1,1",collinear:"3",onSegment:"1,2",division:"1,2",coplanar:"4",parallelogram:"4",rectangle:"4",rhombus:"4",square:"4",cube:"8"};
+  const expected:Partial<Record<ConstraintKind,string>>={pointLineDistance:"1,2",pointPlaneDistance:"1,3",distance:"2",equal:"2,2",ratio:"2,2",lineAngle:"2,2",vertexAngle:"1,1,1",linePlaneAngle:"2,3",planePlaneAngle:"3,3",dihedral:"2,1,1",collinear:"3",onSegment:"1,2",onRay:"1,2",onLine:"1,2",division:"1,2",coplanar:"4",quadrilateral:"4",trapezoid:"4",parallelogram:"4",rectangle:"4",rhombus:"4",square:"4",cube:"8"};
   if(c.kind==="volume") {
     if(!["prism","pyramid","frustum","cylinder","cone","coneFrustum"].includes(c.solid??""))throw new Error("体积仅支持棱柱、棱锥、棱台、圆柱、圆锥和圆台");
     validateCondition({...c,kind:c.solid!,solid:undefined,value:undefined},names,curves);
@@ -79,10 +96,10 @@ export function validateCondition(c:Condition,names:string[],curves?:ConstraintC
     if(c.refs.length!==1||c.refs[0].length<3||c.refs[0].length>49)throw new Error("多边形需要按顺序填写至少三个顶点");
   } else if(c.kind==="parallel"||c.kind==="perpendicular") {if(!["2,2","2,3","3,2","3,3"].includes(sizes))throw new Error("平行/垂直需要两条线、线与面或两个面");}
   else if(sizes!==expected[c.kind])throw new Error(`${conditionLabels[c.kind]}的点数或对象格式不正确`);
-  if(["pointLineDistance","pointPlaneDistance","distance","ratio","division","lineAngle","vertexAngle","linePlaneAngle","dihedral"].includes(c.kind)) {
+  if(["pointLineDistance","pointPlaneDistance","distance","ratio","division","lineAngle","vertexAngle","linePlaneAngle","planePlaneAngle","dihedral"].includes(c.kind)) {
     if(typeof c.value!=="number"||!Number.isFinite(c.value)||Math.abs(c.value)>1e6)throw new Error("条件数值无效");
     if(["distance","ratio","division"].includes(c.kind)&&c.value<=0)throw new Error("长度和长度比必须大于零");
-    const max=["lineAngle","linePlaneAngle"].includes(c.kind)?90:180;
+    const max=["lineAngle","linePlaneAngle","planePlaneAngle"].includes(c.kind)?90:180;
     if(["pointLineDistance","pointPlaneDistance"].includes(c.kind)&&c.value<0)throw Error("距离不能为负数");
     if(!["pointLineDistance","pointPlaneDistance","distance","ratio","division"].includes(c.kind)&&(c.value<0||c.value>max))throw new Error(`角度必须在 0～${max}° 之间`);
   }
@@ -122,6 +139,7 @@ export function normalizeConditionNotation(source:string,names:string[]):string 
   return s.trim();
 }
 export function parseCondition(source:string,names:string[],id:string=crypto.randomUUID(),curves:ConstraintCurve[]=[]):Condition {
+  source=geometryNameSource(source,[...names,...curves.map(c=>c.name)]);
   try{return parseGeometricCondition(source,names,id,curves);}
   catch(error){
     if(source.length>2048||/vectorRelation\s*\(|\b(?:vec|vector)\s*\(|\\(?:vec|overrightarrow)\b/i.test(source))throw error;
@@ -158,18 +176,18 @@ function parseGeometricCondition(source:string,names:string[],id:string,curves:C
   if(relation) {kind=relation[2]==="//"?"parallel":relation[2]==="⟂"?"perpendicular":relation[2]==="≅"?"congruent":"similar";refs=[entity(relation[1],names),entity(relation[3],names)];}
   else if(call) {
     const args=splitArguments(call[2]),command=call[1].toLowerCase();
-    if(command==="angle") {refs=args.map(a=>entity(a,names));kind=refs.length===3?"vertexAngle":refs.some(r=>r.length===3)?"linePlaneAngle":"lineAngle";if(kind==="linePlaneAngle"&&refs[0].length===3)refs.reverse();value=angleDegrees(call[3]??"");}
+    if(command==="angle") {refs=args.map(a=>entity(a,names));kind=refs.length===3?"vertexAngle":refs.every(r=>r.length===3)?"planePlaneAngle":refs.some(r=>r.length===3)?"linePlaneAngle":"lineAngle";if(kind==="linePlaneAngle"&&refs[0].length===3)refs.reverse();value=angleDegrees(call[3]??"");}
     else {
       const known=command==="midpoint"?"division":constraintKinds.find(k=>k.toLowerCase()===command);if(!known)throw new Error(`未知条件：${call[1]}`);kind=known;
-      const numeric=["pointLineDistance","pointPlaneDistance","distance","ratio","division","lineAngle","vertexAngle","linePlaneAngle","dihedral","area","circumradius"].includes(kind);
+      const numeric=["pointLineDistance","pointPlaneDistance","distance","ratio","division","lineAngle","vertexAngle","linePlaneAngle","planePlaneAngle","dihedral","area","circumradius"].includes(kind);
       if(command==="midpoint")value=1;
       else if(numeric)value=angleKinds.includes(kind)?angleDegrees(call[3]??args.pop()??""):scalar(kind==="division"&&args.length===2&&!call[3]?"1":call[3]??args.pop()??"");
       if(kind==="concyclic"||kind==="cospherical") {
         if(call[3])value=scalar(call[3]);
         else if(args.length>1&&!names.includes(args.at(-1)!))try{value=scalar(args.at(-1)!);args.pop();}catch{/* Last argument is another point, not a radius. */}
       }
-      if(["collinear","coplanar","parallelogram","rectangle","rhombus","square","prism","pyramid","frustum","regularPolygon","convexPolygon","cube","area","circumradius","concyclic","cospherical","cylinder","cone","coneFrustum","sphere"].includes(kind))refs=[args.flatMap(a=>entity(a,names))];
-      else if(kind==="onSegment"||kind==="division") {const p=entity(args.shift()??"",names);refs=[p,args.flatMap(a=>entity(a,names))];}
+      if(["collinear","coplanar","quadrilateral","trapezoid","parallelogram","rectangle","rhombus","square","prism","pyramid","frustum","regularPolygon","convexPolygon","cube","area","circumradius","concyclic","cospherical","cylinder","cone","coneFrustum","sphere"].includes(kind))refs=[args.flatMap(a=>entity(a,names))];
+      else if(kind==="onSegment"||kind==="onRay"||kind==="onLine"||kind==="division") {const p=entity(args.shift()??"",names);refs=[p,args.flatMap(a=>entity(a,names))];}
       else if(kind==="distance")refs=[args.flatMap(a=>entity(a,names))];
       else if(kind==="vertexAngle")refs=args.map(a=>entity(a,names));
       else if(kind==="dihedral"&&args.length===4){const p=args.map(a=>entity(a,names));if(p.some(r=>r.length!==1))throw Error("四点式二面角须依次填写侧点、棱端点、棱端点、侧点");refs=[[...p[1],...p[2]],p[0],p[3]];}
@@ -213,21 +231,37 @@ function splitArguments(source:string):string[] {
   return [...result,source.slice(start).trim()];
 }
 /** Expand a chained equality atomically, retaining each exact numeric source. */
-export function parseConditions(source:string,names:string[],id:string=crypto.randomUUID(),curves:ConstraintCurve[]=[]):Condition[] {
+export function parseConditions(source:string,names:string[],id:string=crypto.randomUUID(),curves:ConstraintCurve[]=[],planeBasis?:(group:string[])=>string[]):Condition[] {
   if(source.length>2048)throw new Error("单条条件不能超过 2048 个字符");
-  const relationPlane=conditionCall(normalizeConditionNotation(source,names));
-  if(relationPlane&&['parallel','perpendicular'].includes(relationPlane[1].toLowerCase())){
-    const args=splitArguments(relationPlane[2]);let groups:string[][]|undefined;try{groups=args.map(a=>entity(a,names));}catch{/* Named coordinate curves use the planar expression evaluator. */}
+  source=geometryNameSource(source,[...names,...curves.map(c=>c.name)]);
+  const notation=normalizeConditionNotation(source,names);
+  let trig:ReturnType<typeof parseTrigCondition>;
+  try{trig=parseTrigCondition(notation);}catch{/* A trigonometric relation may contain geometry on both sides. */}
+  const relationPlane=conditionCall(trig?.inner??notation);
+  const command=relationPlane?.[1].toLowerCase();
+  if(relationPlane&&command&&['angle','lineplaneangle','planeplaneangle','parallel','perpendicular','pointplanedistance'].includes(command)){
+    const args=splitArguments(relationPlane[2]);
+    let groups:string[][]|undefined;
+    try{groups=args.map(a=>entity(a,names));}catch{/* Other argument forms are handled by the ordinary parser. */}
     if(groups?.length===2&&groups.some(g=>g.length>3)){
-      const rows=groups.flatMap(g=>g.length>3?g.slice(3).map(p=>`coplanar(${[...g.slice(0,3),p].join(',')})`):[]);
-      rows.push(`${relationPlane[1]}(${groups.map(g=>g.slice(0,3).join(' ')).join(',')})`);
-      return rows.map((s,k)=>parseCondition(s,names,`${id}:face:${k}`,curves));
+      if(planeBasis)groups=groups.map(g=>g.length>3?planeBasis(g):g);
+      const rows=groups.flatMap(g=>g.slice(3).map(p=>`coplanar(${[...g.slice(0,3),p].join(',')})`));
+      const call=`${relationPlane[1]}(${groups.map(g=>g.slice(0,3).join(' ')).join(',')})`;
+      const rhs=relationPlane[3];
+      rows.push(trig?`${notation.slice(0,notation.indexOf('('))}(${call})=${trig.value}`:rhs===undefined?call:`${call}=${rhs}`);
+      return rows.map((row,i)=>parseCondition(row,names,`${id}:face:${i}`,curves));
     }
   }
   const baseCircle=source.trim().match(/^onBaseCircle\(([^()]+)\)$/i);
   if(baseCircle){const refs=baseCircle[1].split(',').flatMap(s=>entity(s,names));if(refs.length!==4)throw Error('onBaseCircle 需要圆周点、圆心、轴向点和半径点');const [p,o,t,a]=refs;return [`${o} ${p}=${o} ${a}`,`perpendicular(${o} ${p},${o} ${t})`].map((s,k)=>parseCondition(s,names,`${id}:base:${k}`,curves));}
   const plane=source.trim().match(/^coplanar\(([^()]+)\)$/i);
-  if(plane){const refs=plane[1].split(',').flatMap(s=>entity(s,names));if(refs.length>4)return refs.slice(3).map((p,k)=>parseCondition(`coplanar(${[...refs.slice(0,3),p].join(',')})`,names,`${id}:plane:${k}`,curves));}
+  if(plane){
+    const refs=plane[1].split(',').flatMap(s=>entity(s,names));
+    if(refs.length>4||refs.length===4&&planeBasis){
+      const ordered=planeBasis?.(refs)??refs;
+      return ordered.slice(3).map((p,k)=>parseCondition(`coplanar(${[...ordered.slice(0,3),p].join(',')})`,names,`${id}:plane:${k}`,curves));
+    }
+  }
   const vectorBody=source.trim().match(/^vectorRelation\s*\(([\s\S]*)\)$/i)?.[1];
   const marked=vectorBody!==undefined||/\\(?:vec|overrightarrow)\b|\b(?:vec|vector)\s*\(/i.test(source);
   const parts=(marked?(vectorBody??source.trim().replace(/^\$\$?([\s\S]*?)\$\$?$/,"$1")):normalizeConditionNotation(source,names)).replace(/＝/g,"=").split("=").map(s=>s.trim());
@@ -247,7 +281,7 @@ export function parseConditions(source:string,names:string[],id:string=crypto.ra
 }
 export function validateProblem(p:ConstraintProblem) {
   if(p?.recognition)validateRecognition(p.recognition);
-  if(!p||!Array.isArray(p.points)||pointNames(p.points.join(" "),p.mode==='coordinate'?2000:50).length!==p.points.length||!Array.isArray(p.segments)||p.segments.length>200||
+  if(!p||!Array.isArray(p.points)||pointNames(p.points.join(" "),p.mode==='coordinate'?2000:50,p.points).length!==p.points.length||!Array.isArray(p.segments)||p.segments.length>200||
     p.segments.some(s=>!Array.isArray(s)||s.length!==2||s[0]===s[1]||s.some(n=>!p.points.includes(n)))||!Array.isArray(p.conditions)||p.conditions.length>200)
     throw new Error("约束作图数据无效（最多 50 个点、200 条条件或线段）");
   if(p.mode!==undefined&&!['spatial','plane','coordinate'].includes(p.mode))throw new Error('条件作图模式无效');

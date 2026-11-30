@@ -20,8 +20,8 @@ export interface PlanarContext {
 }
 export interface AlgebraicValue {polynomial:string[];interval:[number,number];rationalInterval?:[string,string];approximate:number;expression?:string}
 
-export const constraintKinds = ["pointLineDistance","pointPlaneDistance","distance","equal","ratio","lineAngle","vertexAngle","linePlaneAngle","dihedral",
-  "parallel","perpendicular","collinear","onSegment","division","coplanar","parallelogram","rectangle","rhombus","square","prism","pyramid","frustum","regularPolygon","cube",
+export const constraintKinds = ["pointLineDistance","pointPlaneDistance","distance","equal","ratio","lineAngle","vertexAngle","linePlaneAngle","planePlaneAngle","dihedral",
+  "parallel","perpendicular","collinear","onSegment","onLine","onRay","division","coplanar","quadrilateral","trapezoid","parallelogram","rectangle","rhombus","square","prism","pyramid","frustum","regularPolygon","cube",
   "scalarEquation","vectorRelation","vectorDot","convexPolygon","congruent","similar",
   "area","volume","circumradius","concyclic","cospherical","onCurve","diameter","cylinder","cone","coneFrustum","sphere"] as const;
 export type ConstraintKind = typeof constraintKinds[number];

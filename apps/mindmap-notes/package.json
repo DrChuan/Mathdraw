@@ -1,16 +1,17 @@
 {
   "name": "mindgrove-desktop",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
-    "build": "tsc --noEmit && vite build",
+    "dev": "npm run build:player && vite --host 127.0.0.1 --port 1420 --strictPort",
+    "build": "npm run build:player && tsc --noEmit && vite build",
     "desktop": "tauri dev",
     "bundle": "tauri build",
     "drawing:dev": "tauri dev --config src-tauri/tauri.drawing.conf.json",
     "bundle:drawing": "tauri build --config src-tauri/tauri.drawing.conf.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:player": "node scripts-build-player.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
@@ -18,6 +19,8 @@
     "@tauri-apps/plugin-dialog": "^2.0.0",
     "@tauri-apps/plugin-updater": "^2.14.0",
     "@xyflow/react": "^12.0.0",
+    "cfb": "^1.2.2",
+    "emf-converter": "^5.0.0",
     "katex": "^0.16.22",
     "lucide-react": "^1.56.0",
     "react": "^19.3.0",
