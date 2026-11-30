@@ -3,9 +3,17 @@ import ReactDOM from "react-dom/client";
 import "@xyflow/react/dist/style.css";
 import "katex/dist/katex.min.css";
 import "./styles.css";
+import "./toolboxTheme.css";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { applyToolboxTheme } from "./toolboxTheme";
 const App = lazy(() => import("./App"));
 const Toolbox = lazy(() => import("./Toolbox"));
 const mode = new URLSearchParams(window.location.search);
+if (isTauri() && (mode.has("drawing") || mode.has("slides"))) {
+  void listen<string>("toolbox-theme-changed", event => applyToolboxTheme(event.payload))
+    .then(() => invoke<string | null>("toolbox_theme")).then(applyToolboxTheme).catch(console.error);
+}
 if (mode.has("launcher")) document.title = "数学工具箱";
 if (mode.has("standalone")) document.title = "数学绘图 · Mathdraw";
 const SlidesApp = lazy(() => import("./slides/SlidesApp"));

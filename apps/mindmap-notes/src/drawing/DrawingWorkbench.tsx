@@ -139,6 +139,7 @@ interface Props {
   redoCount: number;
   undo: () => void;
   redo: () => void;
+  nativeModeMenu?: boolean;
   mode: (dimension: "2d" | "3d") => void;
   fit: (view?: Partial<DrawingDocument["view"]>) => void;
   onError: (error: string) => void;
@@ -1870,7 +1871,9 @@ export default function DrawingWorkbench(props: Props) {
         >
           <PanelLeftClose size={15} /> 对象
         </button>
-        <select
+        {props.nativeModeMenu
+          ? <span title="在菜单栏的「模式」中切换">{doc.dimension === "2d" ? "平面几何" : "立体几何"}</span>
+          : <select
           aria-label="平面或立体模式"
             title="切换平面 / 立体将创建新画布"
           value={doc.dimension}
@@ -1878,7 +1881,7 @@ export default function DrawingWorkbench(props: Props) {
         >
           <option value="2d">平面几何</option>
           <option value="3d">立体几何</option>
-        </select>
+        </select>}
         {doc.dimension==='3d'&&<button onClick={()=>{editor.current?.flush();choose("select");setGuidedConfiguration(undefined);setConstraintEditor("new");}}>按条件作图</button>}
         {doc.dimension==='3d'&&<button aria-pressed={mixed} onClick={()=>{
           choose('select');

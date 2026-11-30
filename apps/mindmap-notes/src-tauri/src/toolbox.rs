@@ -11,6 +11,7 @@ pub fn toolbox_launch(window: tauri::WebviewWindow, tool: &str) -> Result<(), St
     if window.label() != "launcher" || window.app_handle().config().identifier != LAUNCHER_ID {
         return Err("请从数学工具箱启动工具".into());
     }
+    let _launch_guard = crate::toolbox_lifecycle::tool_guard(window.app_handle())?;
     let (name, binary) = match tool {
         "draw" => ("MathDraw", "mathdraw"),
         "slides" => ("MathSlides", "mathslides"),

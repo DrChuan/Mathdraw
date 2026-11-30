@@ -8,7 +8,7 @@ import {
   type Basket, type BasketCollection, type Book, type ImageContext, type ImageFiles, type Library, type Question, type Snapshot, type Sort,
 } from "./domain";
 import { MathText, QuestionContent } from "./math";
-import { ActionMenu, Check, Icon, KnowledgeTree, Modal, Stars, type Ask } from "./ui";
+import { Check, Icon, KnowledgeTree, Modal, Stars, type Ask } from "./ui";
 import { Editor, dirty, finalQuestion, initialExpanded, makeDraft, MethodTags, type Draft, type MethodAction } from "./editor";
 import { Recognition } from "./recognition";
 import { ALL_CHAPTERS, UNFILED, BookDirectory, bookOutline, chapterBranch, type DirectoryAction } from "./books";
@@ -16,17 +16,13 @@ import { PaperWorkspace } from "./papers";
 import { ExportDialog } from "./export";
 import "katex/dist/katex.min.css";
 import "./style.css";
+import "../../src/toolboxTheme.css";
+import { applyToolboxTheme } from "../../src/toolboxTheme";
 
 type AskRequest = Parameters<Ask>[0];
 type AskState = AskRequest & { finish: (value?: string) => void };
 
-const themeColors = [
-  ["green", "松绿"],
-  ["blue", "深蓝"],
-  ["violet", "暮紫"],
-  ["rust", "赭红"],
-] as const;
-const themeKey = "pm-theme-color";
+const legacyThemeKey = "pm-theme-color";
 
 function Prompt({ request }: { request: AskState }) {
   const [value, setValue] = useState(request.initial ?? "");
@@ -46,10 +42,6 @@ function Prompt({ request }: { request: AskState }) {
 }
 
 function App() {
-  const [themeColor, setThemeColor] = useState(() => {
-    const saved = localStorage.getItem(themeKey);
-    return themeColors.find(([value]) => value === saved)?.[0] ?? themeColors[0][0];
-  });
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const showPapers = new URLSearchParams(location.search).has("papers");
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -72,21 +64,39 @@ function App() {
   const working = useRef(false);
   const asks = useRef(false);
   const closeCheck = useRef<() => Promise<boolean>>(async () => true);
+  const questionMenu = useRef<(action: string) => void>(() => {});
   const newAction = useRef<() => void>(() => {});
   const scroll = useRef<HTMLElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const report = (value: unknown) => setStatus(errorText(value));
 
-  useEffect(() => { localStorage.setItem(themeKey, themeColor); }, [themeColor]);
+  useEffect(() => {
+    let active = true;
+    let stop: (() => void) | undefined;
+    void getCurrentWindow().listen<string>("toolbox-theme-changed", event => applyToolboxTheme(event.payload))
+      .then(async unlisten => {
+        if (!active) return unlisten();
+        stop = unlisten;
+        const legacy = !showPapers && localStorage.getItem(legacyThemeKey);
+        if (legacy) await invoke("toolbox_theme_seed", { color: legacy });
+        const color = await invoke<string | null>("toolbox_theme");
+        if (active) applyToolboxTheme(color);
+      }).catch(report);
+    return () => { active = false; stop?.(); };
+  }, [showPapers]);
 
   useEffect(() => {
     void invoke<Snapshot>("load_library").then(setSnapshot, report);
     const window = getCurrentWindow();
-    let stop: (() => void) | undefined, disposed = false;
+    const stops: (() => void)[] = [];
+    let disposed = false;
+    const own = (stop: () => void) => { if (disposed) stop(); else stops.push(stop); };
     void window.onCloseRequested(async event => {
       event.preventDefault();
       if (await closeCheck.current()) await window.destroy().catch(report);
-    }).then(unlisten => { if (disposed) unlisten(); else stop = unlisten; }).catch(report);
+    }).then(own).catch(report);
+    void window.listen<string>("question-menu-action", ({ payload }) => questionMenu.current(payload))
+      .then(own).catch(report);
     function key(e: KeyboardEvent) {
       if (!(e.metaKey || e.ctrlKey) || document.querySelector("dialog[open]")) return;
       if (e.key.toLowerCase() === "n") {
@@ -100,7 +110,7 @@ function App() {
       }
     }
     document.addEventListener("keydown", key);
-    return () => { disposed = true; stop?.(); document.removeEventListener("keydown", key); };
+    return () => { disposed = true; stops.forEach(stop => stop()); document.removeEventListener("keydown", key); };
   }, []);
 
   const ask: Ask = request => {
@@ -373,7 +383,20 @@ function App() {
     })) setDetail(current => current.filter(item => item !== id));
   };
 
-  return <div className="app" data-theme-color={themeColor}>
+  questionMenu.current = action => {
+    if (showPapers || document.querySelector("dialog[open]")) return;
+    if (action === "new") newAction.current();
+    if (action === "search") { search.current?.focus(); search.current?.select(); }
+    if (!lib || working.current) return;
+    if (action === "ocr") setRecognition(true);
+    if (action === "backup") void perform(async () => {
+      const saved = await invoke<string | null>("backup_library");
+      if (saved) report(`题库已备份到 ${saved}`);
+    });
+    if (action === "restore") void restore();
+  };
+
+  return <div className="app">
     {showPapers ? <header className="topbar">
       <div className="app-brand"><span className="brand-mark"><Icon name="book" /></span><strong>套卷管理</strong></div>
     </header> : draft ? <header className="topbar editor-topbar">
@@ -397,22 +420,6 @@ function App() {
         <option value="manage">管理书籍题库…</option>
       </select>
       <span className="spacer" />
-      <ActionMenu label="题库工具">
-        <button disabled={!lib || busy} onClick={() => void perform(async () => {
-          const saved = await invoke<string | null>("backup_library");
-          if (saved) report(`题库已备份到 ${saved}`);
-        })}>备份题库</button>
-        <button disabled={!lib || busy} onClick={() => void restore()}>恢复题库</button>
-        <label className="theme-picker">
-          主题色
-          <select value={themeColor} onChange={e => {
-            const next = themeColors.find(([value]) => value === e.target.value);
-            if (next) setThemeColor(next[0]);
-          }}>
-            {themeColors.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
-      </ActionMenu>
       <button className="quiet" disabled={!lib || busy} onClick={() => setRecognition(true)}><Icon name="scan" /> 识别图片</button>
       <button className="primary" disabled={!lib || busy} onClick={() => newAction.current()}><Icon name="plus" /> 新建题目</button>
     </header>}

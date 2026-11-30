@@ -1,3 +1,6 @@
+mod toolbox_lifecycle;
+mod toolbox_update;
+mod toolbox_menu;
 mod toolbox;
 mod toolbox_identity;
 mod drawing_exchange;
@@ -364,17 +367,47 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
     let close = MenuItem::with_id(app, "save-and-close", "关闭窗口", true, Some("CmdOrCtrl+W"))?;
     let standalone=drawing_standalone(app);
     if app.config().identifier == toolbox::SLIDES_ID {
-        let save = MenuItem::with_id(app, "drawing-save", "保存课件", true, Some("CmdOrCtrl+S"))?;
-        let save_as = MenuItem::with_id(app, "drawing-save-as", "课件另存为…", true, Some("CmdOrCtrl+Shift+S"))?;
-        let open = MenuItem::with_id(app, "drawing-open", "打开课件…", true, Some("CmdOrCtrl+O"))?;
-        let new = MenuItem::with_id(app, "drawing-new", "新建课件", true, Some("CmdOrCtrl+N"))?;
-        let quit = MenuItem::with_id(app, "save-and-quit", "退出 MathSlides", true, Some("CmdOrCtrl+Q"))?;
-        return Menu::with_items(app, &[
-            &Submenu::with_items(app, "文件", true, &[&new, &open, &save, &save_as, &close, &quit])?,
-            &Submenu::with_items(app, "编辑", true, &[
-                &Native::undo(app, None)?, &Native::redo(app, None)?,
-                &Native::cut(app, None)?, &Native::copy(app, None)?,
-                &Native::paste(app, None)?, &Native::select_all(app, None)?,
+        use toolbox_menu::{build, edit, group};
+        return build(app, &[
+            &group(app, "文件", &[
+                ("slides-new", "新建课件", Some("CmdOrCtrl+N")),
+                ("slides-open", "打开课件…", Some("CmdOrCtrl+O")),
+                ("slides-save", "保存课件", Some("CmdOrCtrl+S")),
+                ("slides-save-as", "另存为…", Some("CmdOrCtrl+Shift+S")),
+                ("slides-import-pptx", "导入 PPTX…", None),
+                ("slides-export-html", "导出离线演示…", None),
+            ])?,
+            &edit(app, &[])?,
+            &group(app, "插入", &[
+                ("slides-text", "文本框", None), ("slides-table", "表格", None),
+                ("slides-image", "图片…", None), ("slides-rectangle", "矩形", None),
+                ("slides-ellipse", "椭圆", None), ("slides-line", "直线", None),
+                ("slides-board", "新建数学画板", None), ("slides-import-board", "导入画板…", None),
+                ("slides-current-board", "插入当前 MathDraw 画板", None),
+            ])?,
+            &group(app, "放映", &[("slides-play", "开始放映 / PDF…", Some("F5"))])?,
+        ]);
+    }
+    if app.config().identifier == toolbox::LAUNCHER_ID {
+        return toolbox_menu::build(app, &[
+            &toolbox_menu::group(app, "更新", &[("toolbox-check-update", "检查更新…", None)])?,
+        ]);
+    }
+    if standalone {
+        use toolbox_menu::{build, edit, group};
+        return build(app, &[
+            &group(app, "文件", &[
+                ("drawing-new", "新建绘图", Some("CmdOrCtrl+N")),
+                ("drawing-open", "打开绘图…", Some("CmdOrCtrl+O")),
+                ("drawing-save", "保存绘图", Some("CmdOrCtrl+S")),
+                ("drawing-save-as", "另存为…", Some("CmdOrCtrl+Shift+S")),
+                ("drawing-svg", "导出 SVG 矢量图…", None),
+                ("drawing-png", "导出 PNG 图片…", None),
+            ])?,
+            &edit(app, &[("drawing-copy-image", "复制图面为图片", None)])?,
+            &group(app, "模式", &[
+                ("drawing-new2d", "平面几何", None),
+                ("drawing-new3d", "立体几何", None),
             ])?,
         ]);
     }
@@ -382,54 +415,6 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
     let open_drawing=MenuItem::with_id(app,"drawing-open","打开绘图…",true,if standalone {Some("CmdOrCtrl+O")}else{None})?;
     let save_drawing=MenuItem::with_id(app,"drawing-save","保存绘图",true,if standalone {Some("CmdOrCtrl+S")}else{None})?;
     let save_as=MenuItem::with_id(app,"drawing-save-as","绘图另存为…",true,if standalone {Some("CmdOrCtrl+Shift+S")}else{None})?;
-    if drawing_standalone(app) {
-        return Menu::with_items(
-            app,
-            &[
-                #[cfg(target_os = "macos")]
-                &Submenu::with_items(
-                    app,
-                    "Mathdraw",
-                    true,
-                    &[
-                        &Native::about(app, None, None)?,
-                        &Native::separator(app)?,
-                        &Native::services(app, None)?,
-                        &Native::hide(app, None)?,
-                        &Native::hide_others(app, None)?,
-                        &Native::separator(app)?,
-                        &quit,
-                    ],
-                )?,
-                &Submenu::with_items(
-                    app,
-                    "文件",
-                    true,
-                    &[
-                        &new_drawing,&open_drawing,&save_drawing,&save_as,&Native::separator(app)?,
-                        &MenuItem::with_id(app,"drawing-check-update","检查更新…",true,None::<&str>)?,
-                        &close,
-                        #[cfg(not(target_os = "macos"))]
-                        &quit,
-                    ],
-                )?,
-                &Submenu::with_items(
-                    app,
-                    "编辑",
-                    true,
-                    &[
-                        &Native::undo(app, None)?,
-                        &Native::redo(app, None)?,
-                        &Native::separator(app)?,
-                        &Native::cut(app, None)?,
-                        &Native::copy(app, None)?,
-                        &Native::paste(app, None)?,
-                        &Native::select_all(app, None)?,
-                    ],
-                )?,
-            ],
-        );
-    }
     Menu::with_items(
         app,
         &[
@@ -520,32 +505,6 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
 fn drawing_standalone(app: &tauri::AppHandle) -> bool {
     matches!(app.config().identifier.as_str(), toolbox::DRAW_ID | toolbox::DRAW_TOOL_ID)
 }
-#[tauri::command]
-async fn drawing_check_update(webview:tauri::Webview,source:String)->Result<Option<serde_json::Value>,String>{
-    use tauri_plugin_updater::UpdaterExt;
-    if webview.label()!="drawing" {return Err("仅绘图窗口可检查更新".into());}
-    // Each source gets its own timeout. No arbitrary endpoints or credentials
-    // from the frontend; package signatures remain enforced by the updater.
-    let (endpoint,seconds)=match source.as_str(){
-        "gitee"=>("https://gitee.com/liu_chuanning/mathdraw/raw/master/latest.json",4),
-        "github"=>("https://github.com/DrChuan/Mathdraw/releases/latest/download/latest.json",8),
-        _=>return Err("更新来源无效".into()),
-    };
-    let updater=webview.updater_builder().endpoints(vec![endpoint.parse().map_err(|e|format!("{e}"))?])
-        .map_err(|e|e.to_string())?.timeout(std::time::Duration::from_secs(seconds)).build().map_err(|e|e.to_string())?;
-    let update=updater.check().await.map_err(|e|e.to_string())?;
-    Ok(update.map(|update|{
-        let metadata=serde_json::json!({"currentVersion":update.current_version,"version":update.version,"body":update.body,"rawJson":update.raw_json});
-        let rid=webview.resources_table().add(update);
-        let mut metadata=metadata;metadata["rid"]=rid.into();metadata
-    }))
-}
-#[tauri::command]
-fn drawing_update_restart(app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<(),String>{
-    if window.label()!="drawing" || !drawing_standalone(&app){return Err("仅独立绘图程序可更新重启".into());}
-    app.state::<AppState>().exit_allowed.store(true,Ordering::SeqCst);
-    app.restart();
-}
 pub fn run() {
     let context = tauri::generate_context!();
     toolbox_identity::set_application_identity(&context.config().identifier);
@@ -567,23 +526,50 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .manage(toolbox_update::UpdateState::default())
         .manage(drawing::DrawingState::default())
         .manage(slides::SlidesState::default())
         .manage(recognition::RecognitionState::default())
         .on_window_event(|window,event| {
+            if window.label() == "launcher" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    if window.state::<toolbox_update::UpdateState>().busy() {
+                        api.prevent_close();
+                    }
+                }
+                return;
+            }
             if window.label() != "slides" { return; }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. })=event {
                 for path in paths {if path.extension().is_some_and(|e|e.eq_ignore_ascii_case("tms")){if let Err(e)=slides::receive(window.app_handle(),path.clone()){let _=window.emit("slides-error",e);}}}
             }
         })
         .on_menu_event(|app, event| {
-            if app.get_webview_window("slides").is_some_and(|w|w.is_focused().unwrap_or(false)) {
-                let action=match event.id().as_ref(){"drawing-save"=>Some("save"),"drawing-save-as"=>Some("saveAs"),"drawing-new"=>Some("new"),"drawing-open"=>Some("open"),_=>None};
-                if let Some(action)=action {let _=app.emit_to("slides","slides-action",action);return;}
-                if matches!(event.id().as_ref(), "save-and-close" | "save-and-quit") {if let Some(w)=app.get_webview_window("slides"){let _=w.close();}return;}
+            let id = event.id().as_ref();
+            if toolbox_menu::handle_theme(app, id) {
+                return;
             }
-            if event.id().as_ref()=="drawing-check-update" {let _=app.emit_to("drawing","mathdraw-check-update",());return;}
-            let action=match event.id().as_ref(){"drawing-new"=>Some("new"),"drawing-open"=>Some("open"),"drawing-save"=>Some("save"),"drawing-save-as"=>Some("saveAs"),_=>None};
+            if app.config().identifier == toolbox::LAUNCHER_ID {
+                if id == "toolbox-check-update" {
+                    let _ = app.emit_to("launcher", "toolbox-check-update", ());
+                }
+                if !app.state::<toolbox_update::UpdateState>().busy() && matches!(id, "save-and-close" | "save-and-quit") {
+                    if let Some(window) = app.get_webview_window("launcher") { let _ = window.close(); }
+                }
+                return;
+            }
+            if app.config().identifier == toolbox::SLIDES_ID {
+                if matches!(id, "save-and-close" | "save-and-quit") {
+                    if let Some(window) = app.get_webview_window("slides") { let _ = window.close(); }
+                } else if let Some(action) = id.strip_prefix("slides-") {
+                    let _ = app.emit_to("slides", "slides-action", action);
+                }
+                return;
+            }
+            let action=match event.id().as_ref(){"drawing-new"=>Some("new"),"drawing-open"=>Some("open"),"drawing-save"=>Some("save"),"drawing-save-as"=>Some("saveAs"),
+                "drawing-new2d"=>Some("new2d"),"drawing-new3d"=>Some("new3d"),
+                "drawing-copy-image"=>Some("clipboard"),"drawing-svg"=>Some("svg"),
+                "drawing-png"=>Some("png"),_=>None};
             if let Some(action)=action {
                 if let Err(e)=drawing::request_action(app,action){let _=app.emit("drawing-open-error",e);}
                 return;
@@ -622,7 +608,13 @@ pub fn run() {
             }
         })
         .setup(|app| {
-            if app.config().identifier == toolbox::LAUNCHER_ID { return Ok(()); }
+            if app.config().identifier == toolbox::LAUNCHER_ID {
+                app.set_menu(desktop_menu(app.handle())?)?;
+                return Ok(());
+            }
+            if matches!(app.config().identifier.as_str(), toolbox::DRAW_TOOL_ID | toolbox::SLIDES_ID) {
+                app.manage(toolbox_lifecycle::tool_guard(app.handle()).map_err(std::io::Error::other)?);
+            }
             let dir = app.path().app_config_dir()?;
             fs::create_dir_all(&dir)?;
             let remembered = if drawing_standalone(app.handle()) {
@@ -688,6 +680,7 @@ pub fn run() {
             open_external,
             slides::slides_ready,
             slides::slides_open,
+            slides::slides_pick_asset,
             slides::slides_save,
             slides::slides_outline,
             slides::slides_fonts,
@@ -698,6 +691,7 @@ pub fn run() {
             drawing_exchange::drawing_slide_request,
             drawing_exchange::drawing_slide_response,
             toolbox::toolbox_launch,
+            toolbox_menu::toolbox_theme,
             drawing::drawing_recover,
             drawing::drawing_menu_ready,
             drawing::drawing_recover_save,
@@ -710,8 +704,9 @@ pub fn run() {
             drawing::drawing_check_text,
             drawing::drawing_conditions_open,
             drawing::drawing_conditions_save,
-            drawing_update_restart,
-            drawing_check_update,
+            toolbox_update::toolbox_check_update,
+            toolbox_update::toolbox_dismiss_update,
+            toolbox_update::toolbox_install_update,
             recognition::recognition_settings,
             recognition::recognition_choose_image,
             recognition::recognition_paste_image,
@@ -722,7 +717,14 @@ pub fn run() {
         .build(context)
         .expect("无法启动 Mindgrove")
         .run(|app, event| {
-            if app.config().identifier == toolbox::LAUNCHER_ID { return; }
+            if app.config().identifier == toolbox::LAUNCHER_ID {
+                if let tauri::RunEvent::ExitRequested { api, code, .. } = &event {
+                    if code.is_none() && app.state::<toolbox_update::UpdateState>().busy() {
+                        api.prevent_exit();
+                    }
+                }
+                return;
+            }
             #[cfg(any(target_os="macos",target_os="ios"))]
             if let tauri::RunEvent::Opened { urls } = &event {
                 if app.config().identifier == toolbox::SLIDES_ID {

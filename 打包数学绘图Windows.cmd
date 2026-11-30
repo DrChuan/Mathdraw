@@ -1,8 +1,4 @@
 @echo off
-powershell.exe -NoLogo -NoProfile -File "%~dp0scripts\build-mathdraw-windows.ps1" %*
-if errorlevel 1 (
-  echo Windows packaging failed. See the message above.
-  pause
-  exit /b 1
-)
-pause
+cd /d "%~dp0"
+node scripts\build-toolbox.mjs %*
+if errorlevel 1 pause

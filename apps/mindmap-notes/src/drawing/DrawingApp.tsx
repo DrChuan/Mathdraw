@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { hasConstraintMotions,settleConstraintMotions } from './constraintPending';
-import UpdateNotice from "./UpdateNotice";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -94,7 +93,6 @@ export default function DrawingApp() {
     [historyTick, setHistoryTick] = useState(0),
     recoveryQueue = useRef<Promise<void>>(Promise.resolve());
   const [version,setVersion]=useState("");
-  const updateLock=useRef(false);
   useEffect(()=>{void getVersion().then(setVersion).catch(()=>{});},[]);
   const dirty = stringify(doc) !== savedText.current;
   useEffect(()=>{
@@ -338,7 +336,6 @@ export default function DrawingApp() {
   }, [fontsReady, sceneText]);
   const save = useCallback(
     async (saveAs = false) => {
-      if(updateLock.current)return false;
       flushEditor.current?.();
       if (saveLock.current) return false;
       saveLock.current = true;
@@ -416,7 +413,6 @@ export default function DrawingApp() {
   );
   const requestIntent = useCallback<(action:Intent)=>void>(
     (action: Intent) => {
-      if(updateLock.current)return;
       flushEditor.current?.();
       if(hasConstraintMotions(docRef.current.id)){
         if(settlingIntent.current){if(action==='quit')settlingIntent.current='quit';return;}
@@ -456,12 +452,12 @@ export default function DrawingApp() {
       stops.push(
         await getCurrentWindow().onCloseRequested((event) => {
           event.preventDefault();
-          if(!updateLock.current)requestIntent("close");
+          requestIntent("close");
         }),
       );
       stops.push(
         await listen<boolean>("drawing-close-request", (e) =>
-          {if(!updateLock.current)requestIntent(e.payload ? "quit" : "close");},
+          {requestIntent(e.payload ? "quit" : "close");},
         ),
       );
       if (cancelled) stops.forEach((s) => s());
@@ -474,16 +470,6 @@ export default function DrawingApp() {
   }, [requestIntent]);
   const keyRef = useRef({ save, requestIntent });
   keyRef.current = { save, requestIntent };
-  useEffect(()=>{
-    if(!ready)return;
-    let stop:(()=>void)|undefined,cancelled=false;
-    const act=(action:string)=>{if(action==="save"||action==="saveAs")void keyRef.current.save(action==="saveAs");else if(action==="new"||action==="open")keyRef.current.requestIntent(action);};
-    void listen<string>("drawing-file-action",e=>act(e.payload)).then(async unlisten=>{
-      if(cancelled){unlisten();return;}stop=unlisten;
-      const pending=await invoke<string|null>("drawing_menu_ready");if(!cancelled&&pending)act(pending);
-    }).catch(e=>setError(message(e)));
-    return()=>{cancelled=true;stop?.();};
-  },[ready]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.isComposing) return;
@@ -598,6 +584,25 @@ export default function DrawingApp() {
       setBusy(false);
     }
   };
+  const drawingMenu = useRef<(action: string) => void>(() => {});
+  drawingMenu.current = action => {
+    if (action === "save" || action === "saveAs") void save(action === "saveAs");
+    else if (action === "new" || action === "open") requestIntent(action);
+    else if ((action === "new2d" || action === "new3d") && doc.dimension !== (action === "new2d" ? "2d" : "3d")) requestIntent(action);
+    else if ((action === "svg" || action === "png" || action === "clipboard") && !busy && !curvePending && !intentRef.current) void exportDrawing(action);
+  };
+  useEffect(() => {
+    if (!ready || !isTauri()) return;
+    let stop: (() => void) | undefined, cancelled = false;
+    void listen<string>("drawing-file-action", event => drawingMenu.current(event.payload)).then(async unlisten => {
+      if (cancelled) { unlisten(); return; }
+      stop = unlisten;
+      const pending = await invoke<string | null>("drawing_menu_ready");
+      if (!cancelled && pending) drawingMenu.current(pending);
+    }).catch(error => setError(message(error)));
+    return () => { cancelled = true; stop?.(); };
+  }, [ready]);
+  const nativeMenu = isTauri() && new URLSearchParams(location.search).has("standalone");
   const errors = [
     error,
     fontError,
@@ -606,11 +611,11 @@ export default function DrawingApp() {
   ].filter(Boolean);
   return (
     <div className="drawing-app">
-      <UpdateNotice ready={ready} locked={value=>{updateLock.current=value;}} beforeInstall={async()=>{flushEditor.current?.();await settleConstraintMotions(docRef.current.id);await recoverSave();}}/>
 
       <DrawingWorkbench
         key={doc.id}
-        fileActions={<>
+        nativeModeMenu={nativeMenu}
+        fileActions={!nativeMenu && <>
         <button
           onClick={() => void exportDrawing("clipboard")}
           disabled={busy || curvePending}

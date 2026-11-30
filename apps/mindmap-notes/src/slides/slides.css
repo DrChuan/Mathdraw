@@ -38,3 +38,15 @@
 .tms-table-layout .tms-rich{padding:0;flex-shrink:0}.tms-text-content .tms-rich sup,.tms-text-content .tms-rich sub{font-size:65%;line-height:0}
 
 .tms-formula .katex .mrel:not(.amsrm),.tms-formula .katex .mbin:not(.amsrm){font-family:KaTeX_Main,serif}
+
+/* Theme the editor chrome only. Slide backgrounds and objects stay unchanged. */
+.tms-app > header { background: var(--toolbox-dark, #234c40); }
+.tms-app > header button { color: var(--toolbox-dark, #234c40); }
+.tms-app button:not(:disabled):hover, .tms-app button.active {
+  background: var(--toolbox-soft, #dfede6);
+  border-color: var(--toolbox-accent, #4d8c73);
+}
+.tms-app .tms-item.selected, .tms-app .tms-text-editor {
+  outline-color: var(--toolbox-accent, #168b7a);
+}
+.tms-app .tms-handle { border-color: var(--toolbox-accent, #168b7a); }

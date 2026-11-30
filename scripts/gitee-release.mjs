@@ -27,7 +27,7 @@ async function putFile(path,content,token,message){
   const found=await request(`/contents/${path}?ref=master`,token,{allow404:true}),existing=found?.sha?found:null;
   const encoded=Buffer.from(content).toString('base64');
   if(existing?.content?.replace(/\s/g,'')===encoded)return;
-  if(path==='latest.json'&&existing?.content){
+  if(['latest.json','latest-toolbox.json'].includes(path)&&existing?.content){
     const old=JSON.parse(Buffer.from(existing.content.replace(/\s/g,''),'base64').toString('utf8')),next=JSON.parse(content);
     const a=old.version.split('.').map(Number),b=next.version.split('.').map(Number);
     if((a[0]-b[0]||a[1]-b[1]||a[2]-b[2])>0)throw Error('拒绝回退 Gitee 更新版本');
@@ -42,13 +42,17 @@ async function digestDownload(url){
   return {hash:hash.digest('hex'),size};
 }
 /** Only called after publish-mathdraw verifies the original signed packages. */
-export async function publishGitee({dir,version,names,manifest,notes}){
-  await checkGitee();const token=giteeToken(),tag=`v${version}`;
+export async function publishGitee({
+  dir,version,names,manifest,notes,
+  tag=`v${version}`,product='Mathdraw',feed='latest.json',
+  windowsAsset=`Mathdraw_${version}_x64-setup.exe`,macAsset='Mathdraw.app.tar.gz',
+}){
+  await checkGitee();const token=giteeToken();
   // A release requires a commit. No source or user drawings are copied here.
   const branch=await request('/branches/master',token,{allow404:true});
   if(!branch)await putFile('README.md','# Mathdraw\n\n数学绘图桌面工具的安装包与自动更新镜像。\n\nGitHub: https://github.com/DrChuan/Mathdraw/releases\n\n下载请使用本仓库的发行版（Releases）。\n',token,'初始化安装包镜像');
   let release=await request(`/releases/tags/${tag}`,token,{allow404:true});
-  if(!release)release=await request('/releases',token,{method:'POST',body:{tag_name:tag,target_commitish:'master',name:`Mathdraw ${version}`,body:notes,prerelease:false}});
+  if(!release)release=await request('/releases',token,{method:'POST',body:{tag_name:tag,target_commitish:'master',name:`${product} ${version}`,body:notes,prerelease:false}});
   const urls=new Map();let attachments=await request(`/releases/${release.id}/attach_files`,token);
   if(!Array.isArray(attachments))attachments=attachments?.data??[];
   for(const name of names){
@@ -66,13 +70,13 @@ export async function publishGitee({dir,version,names,manifest,notes}){
     urls.set(name,url);console.log(`Gitee 已校验：${name}`);
   }
   const mirrored=structuredClone(manifest);
-  for(const [platform,entry]of Object.entries(mirrored.platforms))entry.url=urls.get(platform.startsWith('windows-')?`Mathdraw_${version}_x64-setup.exe`:'Mathdraw.app.tar.gz');
-  const text=JSON.stringify(mirrored,null,2)+'\n';writeFileSync(join(dir,'latest-gitee.json'),text);
+  for(const [platform,entry]of Object.entries(mirrored.platforms))entry.url=urls.get(platform.startsWith('windows-')?windowsAsset:macAsset);
+  const text=JSON.stringify(mirrored,null,2)+'\n';writeFileSync(join(dir,feed.replace('.json','-gitee.json')),text);
   // Advertise only after every payload is publicly downloadable and byte-verified.
-  const current=await request('/contents/latest.json?ref=master',token,{allow404:true});
+  const current=await request(`/contents/${feed}?ref=master`,token,{allow404:true});
   if(current?.content){const old=JSON.parse(Buffer.from(current.content.replace(/\s/g,''),'base64').toString('utf8'));const compare=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2];};if(compare(old.version,version)>0)throw Error('拒绝将 Gitee 更新入口回退到较旧版本');}
-  await putFile('latest.json',text,token,`更新 Mathdraw ${version}`);
-  const advertised=await fetch(`https://gitee.com/${giteeRepo}/raw/master/latest.json`,{signal:AbortSignal.timeout(15000)});
+  await putFile(feed,text,token,`更新 ${product} ${version}`);
+  const advertised=await fetch(`https://gitee.com/${giteeRepo}/raw/master/${feed}`,{signal:AbortSignal.timeout(15000)});
   if(!advertised.ok||(await advertised.text()).trim()!==text.trim())throw Error('Gitee 更新入口尚未通过公开读取校验，请稍后继续发布');
   console.log(`Gitee 发布完成：https://gitee.com/${giteeRepo}/releases/tag/${tag}`);
 }

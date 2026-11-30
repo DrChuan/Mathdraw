@@ -1,5 +1,6 @@
 import { useEffect, useState, type ClipboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { basename, imagePattern, matchImage, loadImage, raster, uid, type ImageFiles, choice, errorText, options, questionTypes, type ImageContext, type Question } from "./domain";
 import { normalizeText, QuestionContent, QuestionImage } from "./math";
 import { Icon, Modal } from "./ui";
@@ -327,6 +328,18 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
     return () => { active = false; };
   }, [attempt]);
 
+  const startTraining = () => { if (catalog || error) setTrainingId(uid()); };
+  useEffect(() => {
+    let active = true;
+    let stop: (() => void) | undefined;
+    void getCurrentWindow().listen<string>("paper-menu-action", ({ payload }) => {
+      if (document.querySelector("dialog[open]")) return;
+      if (payload === "training") startTraining();
+      if (payload === "statistics") setStatistics(true);
+    }).then(unlisten => { if (active) stop = unlisten; else unlisten(); }).catch(console.error);
+    return () => { active = false; stop?.(); };
+  }, [catalog, error]);
+
   const category = catalog?.filter(p => p.kind === kind) ?? [];
   const years = [...new Set(category.map(p => p.year))];
   const regions = [...new Set(category.map(p => p.region))].sort((a, b) => a.localeCompare(b, "zh-CN"));
@@ -415,7 +428,7 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
       <header className="paper-header">
         <div className="eyebrow">{kind === "official" ? "高考真题" : kind === "mock" ? "模拟题" : "自由训练"}</div>
         <h1>{statistics ? "完成情况统计" : paper?.title ?? "套卷整理"}</h1>
-        <button className="primary" disabled={!catalog && !error} onClick={() => setTrainingId(uid())}>定时训练</button>
+        <button className="primary" disabled={!catalog && !error} onClick={startTraining}>定时训练</button>
         {!statistics && paper && <div className="row wrap paper-controls">
           {paper.kind !== "training" && <label>查看<select value={number ?? ""} onChange={e => setNumber(e.target.value ? Number(e.target.value) : undefined)}>
             <option value="">整卷</option>

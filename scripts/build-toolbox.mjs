@@ -14,6 +14,7 @@ const questions = join(drawing, "problem-manager");
 const read = path => JSON.parse(readFileSync(path, "utf8"));
 const drawingConfig = read(join(drawing, "src-tauri/tauri.drawing.conf.json"));
 const drawingBase = read(join(drawing, "src-tauri/tauri.conf.json"));
+const launcherBase = read(join(drawing, "src-tauri/tauri.toolbox.conf.json"));
 const questionBase = read(join(questions, "src-tauri/tauri.conf.json"));
 const { version } = drawingBase;
 
@@ -25,11 +26,11 @@ const npm = process.platform === "win32" ? "cmd.exe" : "npm";
 const cache = join(root, ".build-cache");
 const env = { ...process.env };
 if (flags.has("--help")) {
-  console.log("node scripts/build-toolbox.mjs [--run | --check-config | --universal | --cross-windows]");
+  console.log("node scripts/build-toolbox.mjs [--run | --check-config | --universal | --cross-windows | --signed]");
   process.exit(0);
 }
 for (const flag of flags) {
-  if (!["--run", "--check-config", "--universal", "--cross-windows"].includes(flag)) throw new Error(`未知参数：${flag}`);
+  if (!["--run", "--check-config", "--universal", "--cross-windows", "--signed"].includes(flag)) throw new Error(`未知参数：${flag}`);
 }
 if (!mac && !windows) throw new Error("请在 macOS 或 Windows 上打包");
 if (flags.has("--universal") && !mac) throw new Error("--universal 仅适用于 macOS");
@@ -101,14 +102,13 @@ const entries = [
 const launcher = {
   project: drawing, name: "MathToolbox", binary: "math-toolbox",
   config: {
-    identifier: "lab.chuan.mathtoolbox", app: { windows: [launchWindow] },
+    ...launcherBase, app: { windows: [launchWindow] },
     bundle: {
       shortDescription: "数学工具箱",
       createUpdaterArtifacts: false,
       macOS: { signingIdentity: "-" },
       resources: null,
     },
-    plugins: null,
   },
 };
 if (windows) {
@@ -158,10 +158,22 @@ for (const { name } of [...entries, launcher]) {
 }
 const sourceHash = hash.digest("hex");
 const hashFile = join(output, "source.sha256");
+const signing = flags.has("--signed");
+const defaultKey = join(cache, "signing/mathdraw.key");
+if (signing && !env.TAURI_SIGNING_PRIVATE_KEY_PATH && !env.TAURI_SIGNING_PRIVATE_KEY) {
+  if (!existsSync(defaultKey)) throw new Error("请配置工具箱更新签名密钥");
+  env.TAURI_SIGNING_PRIVATE_KEY_PATH = defaultKey;
+}
+if (signing) env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ??= "";
 if (flags.has("--run") && existsSync(installed) && existsSync(hashFile)
   && readFileSync(hashFile, "utf8") === sourceHash) {
   await openToolbox();
   process.exit(0);
+}
+
+function sign(file) {
+  const cli = join(drawing, "node_modules/@tauri-apps/cli/tauri.js");
+  run(process.execPath, [cli, "signer", "sign", "--app-version", version, file], { cwd: drawing });
 }
 
 function build(entry, bundle) {
@@ -239,6 +251,18 @@ try {
     run("/usr/bin/ditto", [toolBin, join(bundle, "Contents", "Helpers")]);
     run("/usr/bin/codesign", ["--force", "--sign", "-", bundle]);
     run("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
+    if (signing) {
+      const archive = "MathToolbox.app.tar.gz";
+      const payload = join(stage, archive);
+      // Sign only the final bundle. Tauri has not yet seen its embedded apps
+      // when it produces the initial launcher build.
+      run("/usr/bin/tar", ["--no-mac-metadata", "-czf", payload, "-C", stage, "MathToolbox.app"]);
+      sign(payload);
+      replace(payload, join(output, archive));
+      replace(payload + ".sig", join(output, archive + ".sig"));
+    } else {
+      rmSync(join(output, "MathToolbox.app.tar.gz.sig"), { force: true });
+    }
     const zip = `MathToolbox-${version}-${target}.zip`;
     run("/usr/bin/ditto", ["-c", "-k", "--keepParent", bundle, join(stage, zip)]);
     replace(join(stage, zip), join(output, zip));
@@ -252,6 +276,12 @@ try {
     if (!installer) throw new Error("没有生成数学工具箱安装包");
     cpSync(join(installers, installer), join(stage, installer));
     cpSync(join(release, launcher.binary + ".exe"), join(stage, "MathToolbox.exe"));
+    if (signing) {
+      sign(join(stage, installer));
+      replace(join(stage, installer + ".sig"), join(output, installer + ".sig"));
+    } else {
+      rmSync(join(output, installer + ".sig"), { force: true });
+    }
     replace(join(stage, installer), join(output, installer));
     replace(toolBin, join(output, "tools"));
     replace(join(stage, "MathToolbox.exe"), installed);

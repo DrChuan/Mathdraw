@@ -2,9 +2,12 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 const api=(path,body)=>JSON.parse(execFileSync('gh',['api',path,'-H','Cache-Control: no-cache',...(body?['--method','POST','--input','-']:[])],{encoding:'utf8',...(body?{input:JSON.stringify(body)}:{})}));
 /** Lists are only for discovering existing releases. Creation uses its returned ID. */
-export function findGithubRelease(repo,tag){
+export function listGithubReleases(repo){
   const pages=JSON.parse(execFileSync('gh',['api',`repos/${repo}/releases?per_page=100`,'-H','Cache-Control: no-cache','--paginate','--slurp'],{encoding:'utf8'}));
-  return pages.flat().find(r=>r.tag_name===tag);
+  return pages.flat();
+}
+export function findGithubRelease(repo,tag){
+  return listGithubReleases(repo).find(release=>release.tag_name===tag);
 }
 export function releaseById(repo,id){
   if(!Number.isSafeInteger(id)||id<=0)throw Error('GitHub 发布 ID 无效');

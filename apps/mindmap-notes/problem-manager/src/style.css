@@ -5,11 +5,11 @@
   color-scheme: light;
   --line: #e1e7eb;
   --soft: #f7f9fb;
-  --accent-ink: #176653;
-  --accent: #176b58;
-  --accent-soft: #e6f3ee;
-  --accent-border: #bfddd1;
-  --accent-hover: #105343;
+  --accent-ink: var(--toolbox-ink, #176653);
+  --accent: var(--toolbox-accent, #176b58);
+  --accent-soft: var(--toolbox-soft, #e6f3ee);
+  --accent-border: var(--toolbox-border, #bfddd1);
+  --accent-hover: var(--toolbox-dark, #105343);
   --muted: #5c6c78;
   --surface: #fff;
 }
@@ -54,27 +54,6 @@ h3 { font-size: 15px; }
 h4 { font-size: 13px; }
 [hidden] { display: none !important; }
 .app { height: 100%; display: flex; flex-direction: column; }
-.app[data-theme-color="blue"] {
-  --accent: #265e9b;
-  --accent-ink: #234f81;
-  --accent-soft: #e7effb;
-  --accent-border: #bed1ed;
-  --accent-hover: #1e4b7d;
-}
-.app[data-theme-color="violet"] {
-  --accent: #6d4b9e;
-  --accent-ink: #5e3e8b;
-  --accent-soft: #f0eafa;
-  --accent-border: #d7c7ec;
-  --accent-hover: #55377f;
-}
-.app[data-theme-color="rust"] {
-  --accent: #9a4836;
-  --accent-ink: #873d2d;
-  --accent-soft: #faede7;
-  --accent-border: #eccbbe;
-  --accent-hover: #793728;
-}
 .topbar, .statusbar, .section-heading, .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .topbar {
   flex: none; min-height: 61px; padding: 8px 18px; border-bottom: 1px solid var(--line);

@@ -1,0 +1,64 @@
+:root {
+  --toolbox-accent: #176b58;
+  --toolbox-ink: #176653;
+  --toolbox-soft: #e6f3ee;
+  --toolbox-border: #bfddd1;
+  --toolbox-dark: #234c40;
+}
+:root[data-toolbox-theme="blue"] {
+  --toolbox-accent: #265e9b;
+  --toolbox-ink: #234f81;
+  --toolbox-soft: #e7effb;
+  --toolbox-border: #bed1ed;
+  --toolbox-dark: #1e4b7d;
+}
+:root[data-toolbox-theme="violet"] {
+  --toolbox-accent: #6d4b9e;
+  --toolbox-ink: #5e3e8b;
+  --toolbox-soft: #f0eafa;
+  --toolbox-border: #d7c7ec;
+  --toolbox-dark: #55377f;
+}
+:root[data-toolbox-theme="rust"] {
+  --toolbox-accent: #9a4836;
+  --toolbox-ink: #873d2d;
+  --toolbox-soft: #faede7;
+  --toolbox-border: #eccbbe;
+  --toolbox-dark: #793728;
+}
+
+:root[data-toolbox-theme="teal"] {
+  --toolbox-accent: #08777b;
+  --toolbox-ink: #07585b;
+  --toolbox-soft: #e0f4f3;
+  --toolbox-border: #a9d8d8;
+  --toolbox-dark: #07585b;
+}
+:root[data-toolbox-theme="ocean"] {
+  --toolbox-accent: #236e9a;
+  --toolbox-ink: #1b5273;
+  --toolbox-soft: #e6f4fb;
+  --toolbox-border: #aecfe1;
+  --toolbox-dark: #1a4d6d;
+}
+:root[data-toolbox-theme="rose"] {
+  --toolbox-accent: #a83d66;
+  --toolbox-ink: #8b2f51;
+  --toolbox-soft: #faeaf0;
+  --toolbox-border: #e6bacb;
+  --toolbox-dark: #762743;
+}
+:root[data-toolbox-theme="amber"] {
+  --toolbox-accent: #886019;
+  --toolbox-ink: #68470e;
+  --toolbox-soft: #fbf1d9;
+  --toolbox-border: #e1c68d;
+  --toolbox-dark: #694813;
+}
+:root[data-toolbox-theme="slate"] {
+  --toolbox-accent: #526373;
+  --toolbox-ink: #384a5a;
+  --toolbox-soft: #edf1f4;
+  --toolbox-border: #bec9d4;
+  --toolbox-dark: #363f4a;
+}

@@ -39,7 +39,7 @@ Windows 可双击根目录“打包数学绘图Windows.cmd”，附加 `-Unsigne
 
 ## 发布
 
-当前 Mac 构建机可双击根目录“发布Mathdraw.command”，选择版本位数后打包并发布到 GitHub 和 Gitee。配置和重试说明见 [一键发布说明](scripts/README-mathdraw-release.md)。
+工具箱启动器统一检查并安装整套更新。四个工具共用版本号；发布新版本时双击「发布Mathdraw.command」。签名、更新清单和发布流程见[数学工具箱文档](scripts/README-toolbox.md)。
 
 签名密钥和本机构建缓存不随源码分发。发布更新必须安全配置原签名密钥，不能用新密钥替代。
 

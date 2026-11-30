@@ -1,0 +1,10 @@
+{
+  "identifier": "toolbox-launcher",
+  "windows": [
+    "launcher"
+  ],
+  "permissions": [
+    "core:event:default",
+    "core:app:allow-version"
+  ]
+}

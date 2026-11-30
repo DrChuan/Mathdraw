@@ -434,3 +434,21 @@
 .perpendicular-option { display: flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 12px; }
 .curve-limits { margin-top: 12px; }
 .curve-limits > small { display: block; margin-bottom: 8px; }
+
+/* Theme the editor controls, leaving the drawing and exported colors intact. */
+.drawing-app button:hover:not(:disabled),
+.drawing-app button.active {
+  color: var(--toolbox-ink, #285c45);
+  background: var(--toolbox-soft, #e9f1e9);
+  border-color: var(--toolbox-border, #a7c6b1);
+}
+.drawing-app :is(input[type="checkbox"], input[type="range"]) {
+  accent-color: var(--toolbox-accent);
+}
+.drawing-app :is(button, input, textarea, select, summary):focus-visible {
+  outline-color: var(--toolbox-accent);
+}
+.drawing-app .workbench-toolbar, .drawing-app .draw-footer {
+  background-color: color-mix(in srgb, white 68%, var(--toolbox-soft, #e9f1e9));
+  border-color: var(--toolbox-border, #dce3db);
+}

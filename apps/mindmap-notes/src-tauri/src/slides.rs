@@ -79,3 +79,45 @@ pub async fn slides_recover(app:tauri::AppHandle,window:tauri::WebviewWindow)->R
 pub async fn slides_recover_save(app:tauri::AppHandle,window:tauri::WebviewWindow,content:String)->Result<(),String>{
  only(&window)?;validate(&content)?;tauri::async_runtime::spawn_blocking(move||{let state=app.state::<SlidesState>();let _gate=state.recovery_gate.lock().map_err(vault::err)?;let dir=crate::toolbox::drawing_settings(&app)?.join("slides");fs::create_dir_all(&dir).map_err(vault::err)?;vault::atomic_write(&dir.join("recovery.json"),content.as_bytes())}).await.map_err(vault::err)?
 }
+
+/// Use a native picker because a menu event does not carry webview user activation.
+#[tauri::command]
+pub async fn slides_pick_asset(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    kind: String,
+) -> Result<tauri::ipc::Response, String> {
+    use std::io::Read as _;
+    only(&window)?;
+    let (label, extensions): (&str, &[&str]) = match kind.as_str() {
+        "pptx" => ("PowerPoint 课件", &["pptx"]),
+        "board" => ("MathDraw 图稿", &["json"]),
+        "image" => ("图片", &["png", "jpg", "jpeg", "webp", "gif"]),
+        _ => return Err("不支持的导入类型".into()),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = app.dialog().file().add_filter(label, extensions).blocking_pick_file() else {
+            return Ok(tauri::ipc::Response::new(Vec::<u8>::new()));
+        };
+        let path = file.into_path().map_err(vault::err)?;
+        if !path.extension().and_then(|ext| ext.to_str())
+            .is_some_and(|ext| extensions.iter().any(|allowed| ext.eq_ignore_ascii_case(allowed))) {
+            return Err("请选择对应类型的文件".into());
+        }
+        let name = path.file_name().and_then(|name| name.to_str()).ok_or("无法识别文件名")?;
+        let name_length = u16::try_from(name.len()).map_err(vault::err)?;
+        let metadata = fs::metadata(&path).map_err(vault::err)?;
+        const LIMIT: u64 = 100 * 1024 * 1024;
+        if !metadata.is_file() || metadata.len() > LIMIT {
+            return Err("请选择不超过 100MB 的文件".into());
+        }
+        // A LE u16 precedes the UTF-8 file name. The rest of the response is the file.
+        let mut payload = Vec::with_capacity(2 + name.len() + metadata.len() as usize);
+        payload.extend_from_slice(&name_length.to_le_bytes());
+        payload.extend_from_slice(name.as_bytes());
+        let read = fs::File::open(&path).map_err(vault::err)?
+            .take(LIMIT + 1).read_to_end(&mut payload).map_err(vault::err)?;
+        if read as u64 > LIMIT { return Err("文件超过 100MB".into()); }
+        Ok(tauri::ipc::Response::new(payload))
+    }).await.map_err(vault::err)?
+}

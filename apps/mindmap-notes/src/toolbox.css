@@ -10,9 +10,9 @@
 .toolbox header span, .toolbox button > span:last-child { color: #516377; font-size: 13px; }
 .toolbox-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .toolbox-grid button {
-  display: grid; justify-items: start; gap: 5px; min-width: 0; padding: 14px;
+  display: grid; justify-items: center; gap: 5px; min-width: 0; padding: 14px;
   border: 1px solid #d9e1eb; border-radius: 12px; background: white; color: inherit; cursor: pointer;
-  text-align: left;
+  text-align: center;
 }
 .toolbox-grid button:hover { border-color: #8299bb; background: #fcfdff; }
 .toolbox-grid button:focus-visible { outline: 3px solid #325ba4; outline-offset: 2px; }
@@ -24,3 +24,13 @@
 .toolbox-icon.green { background: #e1f4ee; color: #1c735a; }
 .toolbox-icon.amber { background: #fff0d5; color: #915c16; }
 .toolbox-status { margin: 12px 0 0; color: #a12323; font-size: 13px; }
+.toolbox-update-overlay { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 18px; background: #17263a70; }
+.toolbox-update { display: grid; gap: 9px; width: min(100%, 420px); max-height: 100%; overflow: auto; padding: 18px; background: #fff; border-radius: 12px; box-shadow: 0 12px 30px #17263a30; }
+.toolbox-update :is(h2, p) { margin: 0; }
+.toolbox-update h2 { font-size: 18px; }
+.toolbox-update p { font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.toolbox-update-notes { white-space: pre-wrap; max-height: 125px; overflow: auto; }
+.toolbox-update-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.toolbox-update-actions button { padding: 6px 12px; border: 1px solid #d9e1eb; border-radius: 6px; background: #fff; cursor: pointer; }
+.toolbox-update-actions .toolbox-update-primary { background: #2958a8; border-color: #2958a8; color: #fff; }
+.toolbox-update-actions button:disabled { opacity: .55; cursor: wait; }
