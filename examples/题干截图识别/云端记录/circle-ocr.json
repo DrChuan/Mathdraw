@@ -1,0 +1,42 @@
+{
+  "output": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "message": {
+          "content": [
+            {
+              "ocr_result": {
+                "processed_text": "```json\n[\n\t{\"rotate_rect\": [495, 298, 417, 978, 90], \"text\": \"10. 已知点 A 的坐标为 (2,0)，点 B、C 在圆 O: \\(x^2 + y^2 = 10\\) 上， AB ⊥ AC，则下列说法正确的是\"}\n]\n```",
+                "words_info": [
+                  {
+                    "location": [
+                      13,
+                      4,
+                      1256,
+                      12,
+                      1255,
+                      45,
+                      12,
+                      37
+                    ],
+                    "rotate_rect": [
+                      633,
+                      25,
+                      32,
+                      1243,
+                      -89
+                    ],
+                    "text": "10.已知点4的坐标为(2，0)，点Ｂ、Ｃ在圆O：x²+y²=10上，AB上AC，则下列说法正确的是"
+                  }
+                ]
+              },
+              "text": "```json\n[\n\t{\"rotate_rect\": [495, 298, 417, 978, 90], \"text\": \"10. 已知点 A 的坐标为 (2,0)，点 B、C 在圆 O: \\(x^2 + y^2 = 10\\) 上， AB ⊥ AC，则下列说法正确的是\"}\n]\n```"
+            }
+          ],
+          "role": "assistant"
+        }
+      }
+    ]
+  }
+}

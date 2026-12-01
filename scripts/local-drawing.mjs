@@ -6,8 +6,8 @@ import {createHash} from 'node:crypto';
 export function drawingSourceHash(appRoot){
   const hash=createHash('sha256');
   const visit=relative=>{const p=join(appRoot,relative);if(!existsSync(p))return;const entries=readdirSync(p,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name));for(const entry of entries){const next=join(relative,entry.name);if(entry.isDirectory())visit(next);else if(entry.isFile()){hash.update(next);hash.update('\0');hash.update(readFileSync(join(appRoot,next)));}}};
-  for(const file of ['package.json','package-lock.json','scripts-build-player.mjs','index.html','vite.config.ts','tsconfig.json','src-tauri/Cargo.toml','src-tauri/Cargo.lock','src-tauri/build.rs','src-tauri/tauri.conf.json','src-tauri/tauri.drawing.conf.json','src-tauri/tauri.slides.conf.json','src-tauri/tauri.toolbox.conf.json'])if(existsSync(join(appRoot,file))){hash.update(file);hash.update(readFileSync(join(appRoot,file)));}
-  for(const dir of ['src','public','src-tauri/src','src-tauri/icons','src-tauri/capabilities','src-tauri/installer'])visit(dir);
+  for(const file of ['package.json','package-lock.json','scripts-build-player.mjs','index.html','vite.config.ts','tsconfig.json','src-tauri/Cargo.toml','src-tauri/Cargo.lock','src-tauri/build.rs','src-tauri/tauri.conf.json','MathDraw/tauri.conf.json','MathSlides/tauri.conf.json','src-tauri/tauri.toolbox.conf.json'])if(existsSync(join(appRoot,file))){hash.update(file);hash.update(readFileSync(join(appRoot,file)));}
+  for(const dir of ['src','public','src-tauri/src','src-tauri/icons','src-tauri/capabilities','src-tauri/installer','MathDraw/src','MathDraw/native','MathSlides/src','MathSlides/native','PaperManager/src','PaperManager/native'])visit(dir);
   return hash.digest('hex');
 }
 export function installLocalDrawing(source,destination,cache,hash){

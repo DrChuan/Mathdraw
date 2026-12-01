@@ -5,9 +5,7 @@ import { checkGitee, publishGitee } from "./gitee-release.mjs";
 import { createGithubRelease, editGithubRelease, listGithubReleases, releaseById, uploadGithubAsset } from "./github-release.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const app = [join(root, "app"), join(root, "apps/mindmap-notes")]
-  .find(path => existsSync(join(path, "src-tauri/tauri.toolbox.conf.json")));
-if (!app) throw new Error("找不到工具箱源码");
+const app = join(root, "tools");
 const readJson = path => JSON.parse(readFileSync(path, "utf8"));
 const { version } = readJson(join(app, "src-tauri/tauri.conf.json"));
 const { pubkey } = readJson(join(app, "src-tauri/tauri.toolbox.conf.json")).plugins.updater;

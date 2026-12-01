@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "name": "circle",
+      "imageFile": "../01-圆与垂直.png"
+    },
+    {
+      "name": "parabola",
+      "imageFile": "../02-抛物线与正三角形.png"
+    },
+    {
+      "name": "ellipse",
+      "imageFile": "../03-椭圆多小问.png"
+    },
+    {
+      "name": "pyramid",
+      "imageFile": "../04-四棱锥.png"
+    }
+  ]
+}

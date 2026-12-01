@@ -1,0 +1,18 @@
+{
+  "output": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "message": {
+          "content": [
+            {
+              "text": "{\n  \"mode\": \"coordinate\",\n  \"points\": \"A B C O\",\n  \"segments\": \"\",\n  \"paragraphs\": [\n    {\n      \"text\": \"10. 已知点$A$的坐标为$(2,0)$，点$B$、$C$在圆$O:x^2+y^2=10$上，$AB\\\\perp AC$，则下列说法正确的是\",\n      \"regions\": [\"r1\"]\n    }\n  ],\n  \"scopes\": [\n    {\n      \"id\": \"common\",\n      \"label\": \"公共题干\"\n    }\n  ],\n  \"items\": [\n    {\n      \"id\": \"i1\",\n      \"role\": \"definition\",\n      \"text\": \"点$A$的坐标为$(2,0)$\",\n      \"source\": \"A=(2,0)\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i2\",\n      \"role\": \"definition\",\n      \"text\": \"圆$O$的方程为$x^2+y^2=10$\",\n      \"source\": \"O=(0,0), c: x^2+y^2=10\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i3\",\n      \"role\": \"condition\",\n      \"text\": \"点$B$在圆$O$上\",\n      \"source\": \"onCurve(B,c)\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i4\",\n      \"role\": \"condition\",\n      \"text\": \"点$C$在圆$O$上\",\n      \"source\": \"onCurve(C,c)\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i5\",\n      \"role\": \"condition\",\n      \"text\": \"$AB\\\\perp AC$\",\n      \"source\": \"dot(vec(AB),vec(AC))=0\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    }\n  ],\n  \"warnings\": []\n}"
+            }
+          ],
+          "reasoning_content": "",
+          "role": "assistant"
+        }
+      }
+    ]
+  }
+}

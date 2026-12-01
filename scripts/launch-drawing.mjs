@@ -4,7 +4,7 @@ import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {drawingSourceHash,installLocalDrawing} from './local-drawing.mjs';
 const projectRoot=path.resolve(import.meta.dirname,'..');
-const appRoot=path.join(projectRoot,'app');
+const appRoot=path.join(projectRoot,'tools');
 const outputRoot=path.join(projectRoot,'产物'),cache=path.join(projectRoot,'.build-cache');
 const mac=process.platform==='darwin';
 async function run(args){await new Promise((resolve,reject)=>{const child=spawn(process.platform==='win32'?'npm.cmd':'npm',args,{cwd:appRoot,stdio:'inherit',shell:process.platform==='win32'});child.on('error',reject);child.on('exit',code=>code===0?resolve():reject(Error(`构建未完成，退出码 ${code}`)));});}

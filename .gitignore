@@ -13,3 +13,8 @@ artifacts/
 *.pem
 *.p12
 *.pfx
+
+/产物/
+**/.generated/
+/tools/notesLib/
+/tools/ProblemManager/data/
