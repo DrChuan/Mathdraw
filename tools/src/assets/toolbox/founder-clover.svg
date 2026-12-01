@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img">
+  <title>四叶草</title>
+  <defs>
+    <path id="leaf" d="M79 75C73 70 65 64 58 56C49 47 46 35 53 25C60 14 76 14 84 26C94 21 107 27 110 38C115 53 99 65 82 75C81 76 80 76 79 75Z"/>
+  </defs>
+  <g fill="#8CC4A1">
+    <use href="#leaf"/>
+    <use href="#leaf" transform="rotate(90 80 80)"/>
+    <use href="#leaf" transform="rotate(180 80 80)"/>
+    <use href="#leaf" transform="rotate(270 80 80)"/>
+  </g>
+</svg>

@@ -1,0 +1,18 @@
+{
+  "output": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "message": {
+          "content": [
+            {
+              "text": "{\n  \"mode\": \"coordinate\",\n  \"points\": \"A B F\",\n  \"segments\": \"AB,AF,BF\",\n  \"paragraphs\": [\n    {\n      \"text\": \"5. 已知抛物线 $C: y^2 = 4x$ 的焦点为 $F$，过抛物线 $C$ 上点 $A$，作其准线 $l$ 的垂线，垂足为 $B$，若 $\\\\triangle ABF$\",\n      \"regions\": [\"r1\"]\n    },\n    {\n      \"text\": \"为正三角形，则点 A 的横坐标为\",\n      \"regions\": [\"r2\"]\n    },\n    {\n      \"text\": \"A. 1\",\n      \"regions\": [\"r3\"]\n    },\n    {\n      \"text\": \"B. 2\",\n      \"regions\": [\"r4\"]\n    },\n    {\n      \"text\": \"C. 3\",\n      \"regions\": [\"r5\"]\n    },\n    {\n      \"text\": \"D. 4\",\n      \"regions\": [\"r6\"]\n    }\n  ],\n  \"scopes\": [\n    {\n      \"id\": \"common\",\n      \"label\": \"公共题干\"\n    }\n  ],\n  \"items\": [\n    {\n      \"id\": \"i1\",\n      \"role\": \"definition\",\n      \"text\": \"抛物线 $C: y^2 = 4x$\",\n      \"source\": \"c: y^2=4*x\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i2\",\n      \"role\": \"definition\",\n      \"text\": \"焦点 $F$ 是抛物线 $C$ 的焦点\",\n      \"source\": \"F=Focus(c,1)\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i3\",\n      \"role\": \"definition\",\n      \"text\": \"准线 $l$ 是抛物线 $C$ 的准线\",\n      \"source\": \"l=Directrix(c,1)\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i4\",\n      \"role\": \"definition\",\n      \"text\": \"点 $A$ 在抛物线 $C$ 上\",\n      \"source\": \"onCurve(A,c)\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i5\",\n      \"role\": \"condition\",\n      \"text\": \"线段 $AB$ 垂直于准线 $l$\",\n      \"source\": \"perpendicular(AB,l)\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i6\",\n      \"role\": \"condition\",\n      \"text\": \"点 $B$ 在准线 $l$ 上\",\n      \"source\": \"onLine(B,l)\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i7\",\n      \"role\": \"condition\",\n      \"text\": \"$\\\\triangle ABF$ 是正三角形\",\n      \"source\": \"AB=AF, AB=BF\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\", \"r2\"],\n      \"enabled\": true,\n      \"necessary\": true\n    }\n  ],\n  \"warnings\": []\n}"
+            }
+          ],
+          "reasoning_content": "",
+          "role": "assistant"
+        }
+      }
+    ]
+  }
+}

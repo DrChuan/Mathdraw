@@ -1,0 +1,11 @@
+{
+  "name": "math-question-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1431 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "desktop": "tauri"
+  }
+}

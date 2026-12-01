@@ -1,0 +1,18 @@
+{
+  "output": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "message": {
+          "content": [
+            {
+              "text": "{\n  \"mode\": \"spatial\",\n  \"points\": \"P A B C D\",\n  \"segments\": \"PA AB AD BC\",\n  \"paragraphs\": [\n    {\n      \"text\": \"15.（13分）如图所示，在四棱锥 $P{-}ABCD$ 中， $PA\\\\perp$ 平面 $ABCD$， $AB\\\\perp AD$， $AD\\\\parallel BC$， $AB=BC =1$， $AD=PA=2$.\",\n      \"regions\": [\"r1\"]\n    }\n  ],\n  \"scopes\": [\n    {\n      \"id\": \"common\",\n      \"label\": \"公共题干\"\n    }\n  ],\n  \"items\": [\n    {\n      \"id\": \"i1\",\n      \"role\": \"definition\",\n      \"text\": \"四棱锥 $P{-}ABCD$\",\n      \"source\": \"pyramid(P,A,B,C,D)\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i2\",\n      \"role\": \"condition\",\n      \"text\": \"$PA \\\\perp$ 平面 $ABCD$\",\n      \"source\": \"perpendicular(PA,ABC)\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i3\",\n      \"role\": \"condition\",\n      \"text\": \"$AB \\\\perp AD$\",\n      \"source\": \"perpendicular(AB,AD)\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i4\",\n      \"role\": \"condition\",\n      \"text\": \"$AD \\\\parallel BC$\",\n      \"source\": \"parallel(AD,BC)\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i5\",\n      \"role\": \"condition\",\n      \"text\": \"$AB = BC = 1$\",\n      \"source\": \"AB=1, BC=1\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    },\n    {\n      \"id\": \"i6\",\n      \"role\": \"condition\",\n      \"text\": \"$AD = PA = 2$\",\n      \"source\": \"AD=2, PA=2\",\n      \"scope\": \"common\",\n      \"regions\": [\"r1\"],\n      \"enabled\": true,\n      \"necessary\": true\n    }\n  ],\n  \"warnings\": []\n}"
+            }
+          ],
+          "reasoning_content": "",
+          "role": "assistant"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,313 @@
+{
+  "schemaVersion": 3,
+  "type": "mindgrove-mathdraw",
+  "id": "60d5b328-d6b7-4c89-aada-90af4cd99b28",
+  "title": "未命名绘图",
+  "dimension": "2d",
+  "objects": [
+    {
+      "id": "777ecdfe-ced5-41da-9d4c-43f8c15c16d6",
+      "name": "O",
+      "symbol": "O",
+      "kind": "point",
+      "construction": {
+        "type": "origin"
+      },
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "showName": true,
+      "dot": "auto",
+      "coordinates": "none",
+      "labelOffset": [
+        -17,
+        19
+      ]
+    },
+    {
+      "id": "9e561595-8724-4bcf-82f7-ce82ef6d4fb5",
+      "kind": "curve",
+      "name": "曲线",
+      "planeId": "xy",
+      "equation": "4y=x^2",
+      "autoFoci": true,
+      "range": [
+        -5,
+        5,
+        -5,
+        5
+      ],
+      "followView": true,
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "symbol": "c"
+    },
+    {
+      "id": "9e561595-8724-4bcf-82f7-ce82ef6d4fb5-focus-0",
+      "name": "F",
+      "kind": "point",
+      "construction": {
+        "type": "focus",
+        "curve": "9e561595-8724-4bcf-82f7-ce82ef6d4fb5",
+        "index": 0
+      },
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "showName": true,
+      "coordinates": "none",
+      "labelOffset": [
+        9,
+        -10
+      ],
+      "symbol": "F"
+    },
+    {
+      "id": "1bcd25f0-ccde-41c6-bcd0-4561c46a9e6b",
+      "name": "A",
+      "kind": "point",
+      "construction": {
+        "type": "onPath",
+        "path": "9e561595-8724-4bcf-82f7-ce82ef6d4fb5",
+        "parameter": 3.5124837011408503,
+        "seed": [
+          3.253209012758043,
+          2.645842220164697
+        ]
+      },
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "showName": true,
+      "coordinates": "none",
+      "labelOffset": [
+        9,
+        -10
+      ],
+      "symbol": "A"
+    },
+    {
+      "id": "3069a26e-5f64-4e76-8b54-ce57c052f095",
+      "kind": "line",
+      "name": "直线",
+      "points": [
+        "9e561595-8724-4bcf-82f7-ce82ef6d4fb5-focus-0",
+        "1bcd25f0-ccde-41c6-bcd0-4561c46a9e6b"
+      ],
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "symbol": "l"
+    },
+    {
+      "id": "2351215e-a117-4304-a890-7397aa498a02",
+      "kind": "curve",
+      "name": "曲线",
+      "planeId": "xy",
+      "equation": "y=-2",
+      "autoFoci": true,
+      "range": [
+        -5,
+        5,
+        -5,
+        5
+      ],
+      "followView": true,
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "symbol": "c1"
+    },
+    {
+      "id": "a98feb41-0cf6-4ca9-a637-045f6ba633d2",
+      "kind": "curve",
+      "name": "切线",
+      "planeId": "xy",
+      "equation": "0",
+      "autoFoci": false,
+      "range": [
+        -5,
+        5,
+        -5,
+        5
+      ],
+      "followView": true,
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "derived": {
+        "type": "tangent",
+        "curve": "9e561595-8724-4bcf-82f7-ce82ef6d4fb5",
+        "point": "1bcd25f0-ccde-41c6-bcd0-4561c46a9e6b",
+        "branch": 0
+      },
+      "symbol": "c2"
+    },
+    {
+      "id": "e26d8a5e-b6ae-4a3a-bdd5-a8b41a95eeab",
+      "kind": "curve",
+      "name": "切线",
+      "planeId": "xy",
+      "equation": "0",
+      "autoFoci": false,
+      "range": [
+        -5,
+        5,
+        -5,
+        5
+      ],
+      "followView": true,
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "derived": {
+        "type": "tangent",
+        "curve": "9e561595-8724-4bcf-82f7-ce82ef6d4fb5",
+        "point": "1bcd25f0-ccde-41c6-bcd0-4561c46a9e6b",
+        "branch": 1
+      },
+      "symbol": "c3"
+    },
+    {
+      "id": "4b81d126-71fe-4d16-816d-6fcb250c0528",
+      "name": "B",
+      "kind": "point",
+      "construction": {
+        "type": "intersection",
+        "first": "a98feb41-0cf6-4ca9-a637-045f6ba633d2",
+        "second": "2351215e-a117-4304-a890-7397aa498a02",
+        "branch": 0
+      },
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "showName": true,
+      "coordinates": "none",
+      "labelOffset": [
+        9,
+        -10
+      ],
+      "symbol": "B"
+    },
+    {
+      "id": "dd070577-bc24-4b51-bf1f-d8cf393a8660",
+      "kind": "line",
+      "name": "垂线",
+      "points": [
+        "4b81d126-71fe-4d16-816d-6fcb250c0528",
+        "4b81d126-71fe-4d16-816d-6fcb250c0528"
+      ],
+      "relation": {
+        "type": "perpendicular",
+        "reference": "3069a26e-5f64-4e76-8b54-ce57c052f095",
+        "planeId": "xy",
+        "showRightAngle": true
+      },
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "symbol": "l1"
+    },
+    {
+      "id": "a78304fc-0b0a-4f08-8332-335b6231f8e3",
+      "name": "C",
+      "kind": "point",
+      "construction": {
+        "type": "intersection",
+        "first": "dd070577-bc24-4b51-bf1f-d8cf393a8660",
+        "second": "3069a26e-5f64-4e76-8b54-ce57c052f095",
+        "branch": 0
+      },
+      "style": {
+        "width": 1.25,
+        "line": "auto",
+        "fontSize": 18,
+        "italic": true
+      },
+      "showName": true,
+      "coordinates": "none",
+      "labelOffset": [
+        9,
+        -10
+      ],
+      "symbol": "C"
+    }
+  ],
+  "planes": [
+    {
+      "id": "xy",
+      "name": "z=0",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "u": [
+        1,
+        0,
+        0
+      ],
+      "v": [
+        0,
+        1,
+        0
+      ]
+    }
+  ],
+  "edgeStyles": {},
+  "view": {
+    "mode": "plane",
+    "planeId": "xy",
+    "angle": 0,
+    "projection": "orthographic",
+    "scale": 48,
+    "center": [
+      0,
+      0
+    ],
+    "axes": true,
+    "grid": false
+  },
+  "output": {
+    "width": 1600,
+    "background": "transparent",
+    "crop": "content",
+    "bounds": [
+      -5,
+      5,
+      -4,
+      4
+    ]
+  }
+}

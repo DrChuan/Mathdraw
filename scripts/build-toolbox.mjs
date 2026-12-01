@@ -7,12 +7,10 @@ import { homedir } from "node:os";
 import { prepareCachedLlvm, prepareCachedNsis } from "./release-tools.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const drawing = [join(root, "app"), join(root, "apps/mindmap-notes")]
-  .find(path => existsSync(join(path, "src-tauri/tauri.drawing.conf.json")));
-if (!drawing) throw new Error("找不到 MathDraw 源工程");
-const questions = join(drawing, "problem-manager");
+const drawing = join(root, "tools");
+const questions = join(drawing, "ProblemManager");
 const read = path => JSON.parse(readFileSync(path, "utf8"));
-const drawingConfig = read(join(drawing, "src-tauri/tauri.drawing.conf.json"));
+const drawingConfig = read(join(drawing, "MathDraw/tauri.conf.json"));
 const drawingBase = read(join(drawing, "src-tauri/tauri.conf.json"));
 const launcherBase = read(join(drawing, "src-tauri/tauri.toolbox.conf.json"));
 const questionBase = read(join(questions, "src-tauri/tauri.conf.json"));
@@ -70,7 +68,7 @@ const iconOutput = join(cache, "toolbox-icons", target);
 
 const launchWindow = {
   label: "launcher", title: "数学工具箱", url: "index.html?launcher=1",
-  width: 520, height: 390, minWidth: 420, minHeight: 368, center: true,
+  width: 520, height: 420, minWidth: 420, minHeight: 397, center: true,
   backgroundColor: "#f5f6fa",
 };
 const entries = [
@@ -88,7 +86,7 @@ const entries = [
   },
   {
     project: drawing, name: "MathSlides", binary: "mathslides",
-    config: read(join(drawing, "src-tauri/tauri.slides.conf.json")),
+    config: read(join(drawing, "MathSlides/tauri.conf.json")),
   },
   ...["ProblemManager", "PaperManager"].map((name, index) => ({
     project: questions, name, binary: name.toLowerCase(),
@@ -177,7 +175,7 @@ function sign(file) {
 }
 
 function build(entry, bundle) {
-  const cli = join(entry.project, "node_modules/@tauri-apps/cli/tauri.js");
+  const cli = join(drawing, "node_modules/@tauri-apps/cli/tauri.js");
   const args = ["build", "--ci", "--target", target, "--config", JSON.stringify(configFor(entry))];
   if (crossWindows) args.push("--runner", "cargo-xwin");
   args.push(...(bundle ? ["--bundles", bundle] : ["--no-bundle"]));
@@ -222,10 +220,10 @@ try {
 }
 try {
   mkdirSync(toolBin, { recursive: true });
+  if (!existsSync(join(drawing, "node_modules/@tauri-apps/cli/tauri.js"))) {
+    run(npm, npm === "cmd.exe" ? ["/d", "/c", "npm ci"] : ["ci"], { cwd: drawing });
+  }
   for (const project of [drawing, questions]) {
-    if (!existsSync(join(project, "node_modules/@tauri-apps/cli/tauri.js"))) {
-      run(npm, npm === "cmd.exe" ? ["/d", "/c", "npm ci"] : ["ci"], { cwd: project });
-    }
     run(npm, npm === "cmd.exe" ? ["/d", "/c", "npm run build"] : ["run", "build"], { cwd: project });
   }
 

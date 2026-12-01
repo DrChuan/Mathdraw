@@ -1,47 +1,18 @@
-# Mathdraw 数学绘图
+# Mathtool 数学工具箱
 
-用于高中数学试卷、讲义的本地桌面绘图工具，支持平面与空间几何。
+工具箱包含独立的 MathDraw、MathSlides、ProblemManager 和 PaperManager。
 
-## 数学工具箱
+## 下载与启动
 
-源码版现在包含四个独立应用：MathDraw、MathSlides、ProblemManager 和 PaperManager。双击「启动数学绘图」脚本打开工具箱，或执行 `node scripts/build-toolbox.mjs` 生成本机安装包。数据兼容和跨平台打包说明见[数学工具箱文档](scripts/README-toolbox.md)。
+已发布的安装包见 [GitHub Releases](https://github.com/DrChuan/Mathdraw/releases)。工具箱统一检查更新，四个工具随整套安装包更新。
 
-## 下载
+从源码运行时，在项目根目录双击 `启动数学绘图.command`（macOS）或 `启动数学绘图.cmd`（Windows）。
 
-请到 [Releases](https://github.com/DrChuan/Mathdraw/releases/latest) 下载最新版本。
+## 开发与发布
 
-- Windows 10/11 x64：推荐使用 `Mathdraw_版本_x64-setup.exe` 安装包。安装时会检查 WebView2 运行环境。
-- `mathdraw.exe` 为单独的程序文件，需要系统已有 WebView2；后续更新仍使用安装包。建议先安装再使用自动更新。
-- macOS 12 及以上：使用通用版 ZIP。
-
-0.2.6 起，程序启动时检查新版，确认后下载已签名的更新包，保留本机恢复草稿并重新启动。也可从文件菜单选择“检查更新”。旧版需要先手动安装一次。
-
-## 源码与开发
-
-桌面工程位于 `apps/mindmap-notes/`，包含 Mathdraw 绘图模块及其共享的笔记框架。源码分支可能包含尚未发布的修改；安装包以 Releases 为准。
-
-需要 Node.js 22.12 及以上、Rust。Windows 需要 MSVC C++ 构建工具及 Windows SDK；Mac 需要 Apple Command Line Tools 和 macOS SDK。
-
-```sh
-cd apps/mindmap-notes
-npm ci
-npm run drawing:dev
-```
-
-前端构建：`npm run build`。本地打包（不生成签名更新包）：
-
-```sh
-# macOS
-npm run bundle:drawing -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
-```
-
-Windows 可双击根目录“打包数学绘图Windows.cmd”，附加 `-UnsignedDevelopment` 参数进行本地开发打包；详情见 [Windows 打包说明](scripts/README-windows-packaging.md)。
-
-## 发布
-
-工具箱启动器统一检查并安装整套更新。四个工具共用版本号；发布新版本时双击「发布Mathdraw.command」。签名、更新清单和发布流程见[数学工具箱文档](scripts/README-toolbox.md)。
-
-签名密钥和本机构建缓存不随源码分发。发布更新必须安全配置原签名密钥，不能用新密钥替代。
-
-
-条件作图用法见 [平面条件作图说明](docs/平面条件作图说明.md) 和 [曲线与度量](docs/按条件作图-曲线与度量.md)；计算实现与限制见 [计算逻辑与解析求解演进](docs/按条件作图计算逻辑与解析求解演进.md)。
+- 构建工具箱用 `node scripts/build-toolbox.mjs`。构建依赖、产物路径和自动更新配置见[数学工具箱说明](scripts/README-toolbox.md)。
+- 整套工具箱的发布入口为 `发布Mathdraw.command`，Windows 本机构建入口为 `打包数学绘图Windows.cmd`。
+- 四个工具源码都在 [tools](tools/) 下，分别是 [MathDraw](tools/MathDraw/)、[MathSlides](tools/MathSlides/)、[ProblemManager](tools/ProblemManager/) 和 [PaperManager](tools/PaperManager/)。启动器和共用构建入口在 `tools/src` 和 `tools/src-tauri`。
+- [项目接续指南](项目接续.md)和[开发文档索引](docs/README.md)整理了源码入口、求解器和构建发布说明。
+- 按条件作图的新声明与条件用法见 [曲线与度量说明](按条件作图-曲线与度量.md)。
+- 立体混合作图输入参考：[描述式输入](docs/混合作图中文语法说明书.md)、[函数命令速查](docs/混合作图函数命令速查.md)。

@@ -1,0 +1,42 @@
+{
+  "output": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "message": {
+          "content": [
+            {
+              "ocr_result": {
+                "processed_text": "```json\n[\n\t{\"rotate_rect\": [488, 438, 875, 967, 90], \"text\": \"15.（13分）如图所示，在四棱锥 P-ABCD 中， PA⊥平面 ABCD， AB⊥AD， AD//BC， AB=BC =1， AD=PA=2.\"}\n]\n```",
+                "words_info": [
+                  {
+                    "location": [
+                      5,
+                      0,
+                      1305,
+                      0,
+                      1305,
+                      112,
+                      5,
+                      112
+                    ],
+                    "rotate_rect": [
+                      655,
+                      56,
+                      112,
+                      1300,
+                      90
+                    ],
+                    "text": "15.（13分）如图所示，在四棱锥 P-ABCD 中， PA⊥平面 ABCD， AB⊥AD， AD//BC， AB=BC =1， AD=PA=2."
+                  }
+                ]
+              },
+              "text": "```json\n[\n\t{\"rotate_rect\": [488, 438, 875, 967, 90], \"text\": \"15.（13分）如图所示，在四棱锥 P-ABCD 中， PA⊥平面 ABCD， AB⊥AD， AD//BC， AB=BC =1， AD=PA=2.\"}\n]\n```"
+            }
+          ],
+          "role": "assistant"
+        }
+      }
+    ]
+  }
+}
