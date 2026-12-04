@@ -258,7 +258,7 @@
   "planar": {
     "document": {
       "schemaVersion": 4,
-      "type": "mindgrove-mathdraw",
+      "type": "mathdraw",
       "id": "recognition-e7620e9e-4fb0-43d2-b269-8a675e03868b",
       "title": "未命名绘图",
       "dimension": "2d",

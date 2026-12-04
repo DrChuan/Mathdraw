@@ -55,7 +55,7 @@ pub fn handle_recognition(app: &AppHandle, id: &str) -> bool {
     if id != RECOGNITION_EVENT {
         return false;
     }
-    let labels = ["main", "drawing", "slides"];
+    let labels = ["drawing", "slides"];
     let focused = app.webview_windows().into_values()
         .find(|window| window.is_focused().unwrap_or(false));
     let owner = focused.as_ref().and_then(|window| {

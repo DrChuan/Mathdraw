@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Mindgrove",
+  "productName": "MathToolbox",
   "version": "1.0.3",
-  "identifier": "lab.chuan.mindgrove",
+  "identifier": "lab.chuan.mathtoolbox",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -12,12 +12,15 @@
   "app": {
     "windows": [
       {
-        "title": "枝间 · Mindgrove",
-        "width": 1440,
-        "height": 920,
-        "minWidth": 1000,
-        "minHeight": 680,
-        "backgroundColor": "#f6f5f1"
+        "label": "launcher",
+        "title": "数学工具箱",
+        "url": "index.html?launcher=1",
+        "width": 520,
+        "height": 442,
+        "minWidth": 420,
+        "minHeight": 419,
+        "center": true,
+        "backgroundColor": "#f5f6fa"
       }
     ],
     "security": {
@@ -35,7 +38,7 @@
       "icons/icon.ico"
     ],
     "category": "Productivity",
-    "shortDescription": "Local notes, branching ideas",
+    "shortDescription": "数学工具箱",
     "macOS": {
       "minimumSystemVersion": "12.0"
     },
@@ -47,17 +50,23 @@
         ]
       }
     },
-    "createUpdaterArtifacts": true,
+    "createUpdaterArtifacts": false,
     "resources": {
       "../node_modules/katex/dist/fonts/": "katex-fonts/"
     }
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMxNEMxQjhDMUI3QjlFRUEKUldUcW5uc2JqQnRNTVg0SUZyN08wTFFnNENkc2hTMVUwYnZNZ09xaE82Q2NJYlFJcGpOa0VFQW0K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENBRTVBQ0I1QzE0MTBENDUKUldSRkRVSEJ0YXpseW5OckVZVGZSL0R4UFRsN3ExbjdNNURIVTRpR0x3cnMxZDg1TSs0UnVYeVIK",
       "endpoints": [
-        "https://github.com/DrChuan/Mindgrove/releases/latest/download/latest.json"
-      ]
+        "https://gitee.com/liu_chuanning/mathdraw/raw/master/latest-toolbox.json",
+        "https://github.com/DrChuan/Mathdraw/releases/latest/download/latest-toolbox.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      },
+      "requireSignedVersion": true
     }
-  }
+  },
+  "mainBinaryName": "math-toolbox"
 }

@@ -63,10 +63,10 @@ function switchVersion(from, to) {
     return text.replace(pkg, pkg.replace(version, `version = "${to}"`));
   });
   plan("src-tauri/Cargo.lock", text => {
-    const pkg = `name = "mindgrove"\nversion = "${from}"`;
-    if (text.includes(`name = "mindgrove"\nversion = "${to}"`)) return text;
+    const pkg = `name = "mathtool"\nversion = "${from}"`;
+    if (text.includes(`name = "mathtool"\nversion = "${to}"`)) return text;
     if (!text.includes(pkg)) throw new Error("Cargo.lock 版本不一致");
-    return text.replace(pkg, `name = "mindgrove"\nversion = "${to}"`);
+    return text.replace(pkg, `name = "mathtool"\nversion = "${to}"`);
   });
   try {
     for (const [path, text] of changed) if (text !== original.get(path)) writeFileSync(path, text);

@@ -92,6 +92,7 @@ export function normalizeDrawing(input: DrawingDocument): DrawingDocument {
   const doc = groupClosedFaces(refreshDeclaredCurves(restoreConditionSurfaces(restoreConstraintPoints(structuredClone(input)))));
   if(doc.coordinateOriginId&&!doc.objects.some(o=>o.id===doc.coordinateOriginId!.split(":")[0]))delete doc.coordinateOriginId;
   validateDrawing(doc);
+  doc.type = "mathdraw";
   doc.schemaVersion = 4;
   if (!doc.coordinateOriginId&&!doc.objects.some(o => o.kind === "point" && o.construction.type === "origin")) {
     const origin = originPoint();

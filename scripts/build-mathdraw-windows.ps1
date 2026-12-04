@@ -1,6 +1,5 @@
 [CmdletBinding()]
 param(
-    [switch]$IncludeNotes,
     [switch]$SkipInstall,
     [switch]$UnsignedDevelopment
 )
@@ -39,9 +38,9 @@ $records = @()
 Push-Location $appRoot
 try {
     if (-not $SkipInstall) { Invoke-Checked 'npm.cmd' @('ci') }
-    foreach ($product in @('Mathdraw') + $(if ($IncludeNotes) { @('Mindgrove') } else { @() })) {
+    foreach ($product in @('Mathdraw')) {
         $binary = $product.ToLowerInvariant()
-        $script = if ($product -eq 'Mathdraw') { 'bundle:drawing' } else { 'bundle' }
+        $script = 'bundle:drawing'
         Write-Host "Building $product x64 installer..."
         $buildArgs = @('run', $script, '--', '--target', $target, '--bundles', 'nsis')
         if ($UnsignedDevelopment -and $product -eq 'Mathdraw') { $buildArgs += @('--config', '{"bundle":{"createUpdaterArtifacts":false}}') }
@@ -50,7 +49,7 @@ try {
         $installers = @(Get-ChildItem (Join-Path $release 'bundle\nsis') -Filter "$product*$appVersion*.exe" -File)
         $executable = Join-Path $release "$binary.exe"
         if ($installers.Count -eq 0 -or -not (Test-Path $executable)) { throw "Build output is incomplete for $product." }
-        $outputRoot = if ($product -eq 'Mathdraw') { $projectRoot } else { $appRoot }
+        $outputRoot = $projectRoot
         $output = Join-Path $outputRoot '产物\windows'
         New-Item -ItemType Directory -Force -Path $output | Out-Null
         $signed = @()

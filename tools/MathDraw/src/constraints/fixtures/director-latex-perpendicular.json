@@ -1,6 +1,6 @@
 {
   "schemaVersion": 4,
-  "type": "mindgrove-mathdraw",
+  "type": "mathdraw",
   "id": "241a0353-8e87-4961-b487-eec8d388d446",
   "title": "未命名绘图",
   "dimension": "2d",
@@ -364,7 +364,7 @@
         "planar": {
           "document": {
             "schemaVersion": 4,
-            "type": "mindgrove-mathdraw",
+            "type": "mathdraw",
             "id": "241a0353-8e87-4961-b487-eec8d388d446",
             "title": "未命名绘图",
             "dimension": "2d",

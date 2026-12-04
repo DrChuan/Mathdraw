@@ -1,4 +1,4 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 fn main() {
-    mindgrove_lib::run()
+    mathtool_lib::run()
 }

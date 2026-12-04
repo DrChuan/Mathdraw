@@ -266,7 +266,7 @@ export interface HybridCondition {
 export interface DrawingDocument {
   hybrid?: { active: boolean; conditions: HybridCondition[]; exact?: { signature:string; labels?:Record<string,string>; result?:import('./constraints/exactSystem').ExactSystemResult; unsupported:string[] } };
   schemaVersion: 1 | 2 | 3 | 4;
-  type: "mindgrove-mathdraw";
+  type: "mathdraw";
   id: string;
   title: string;
   dimension: "2d" | "3d";
@@ -332,7 +332,7 @@ export const originPoint = (): DrawingPoint => ({
 export function newDrawing(): DrawingDocument {
   return {
     schemaVersion: 4,
-    type: "mindgrove-mathdraw",
+    type: "mathdraw",
     id: crypto.randomUUID(),
     title: "未命名绘图",
     dimension: "2d",

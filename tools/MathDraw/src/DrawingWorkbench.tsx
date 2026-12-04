@@ -2365,7 +2365,7 @@ export default function DrawingWorkbench(props: Props) {
               />
             ))}
             {fontsReady && (
-              <g fontFamily="Mindgrove Times">
+              <g fontFamily="MathDraw Times">
                 {scene.texts.map((t) => (
                   <text
                     data-owner={t.owner}

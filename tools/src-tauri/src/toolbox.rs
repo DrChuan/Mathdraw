@@ -21,7 +21,7 @@ pub fn toolbox_launch(window: tauri::WebviewWindow, tool: &str) -> Result<(), St
         .app_handle()
         .path()
         .resource_dir()
-        .map_err(crate::vault::err)?;
+        .map_err(crate::file_io::err)?;
     #[cfg(target_os = "macos")]
     let mut command = {
         let _ = binary;
@@ -46,7 +46,7 @@ pub fn toolbox_launch(window: tauri::WebviewWindow, tool: &str) -> Result<(), St
         }
         Command::new(executable)
     };
-    command.spawn().map_err(crate::vault::err)?;
+    command.spawn().map_err(crate::file_io::err)?;
     Ok(())
 }
 
@@ -54,7 +54,7 @@ pub fn drawing_settings(app: &tauri::AppHandle) -> Result<std::path::PathBuf, St
     app.path()
         .config_dir()
         .map(|dir| dir.join(DRAW_ID))
-        .map_err(crate::vault::err)
+        .map_err(crate::file_io::err)
 }
 
 const DEFAULT_NAME: &str = "数学工具箱";
@@ -79,7 +79,7 @@ fn preferences_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String
     app.path()
         .app_config_dir()
         .map(|path| path.join("launcher-preferences.json"))
-        .map_err(crate::vault::err)
+        .map_err(crate::file_io::err)
 }
 
 fn checked_name(input: &str) -> Result<&str, String> {
@@ -95,11 +95,11 @@ fn checked_name(input: &str) -> Result<&str, String> {
 
 fn read_preferences(path: &std::path::Path) -> Result<LauncherPreferences, String> {
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(crate::vault::err),
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(crate::file_io::err),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             Ok(LauncherPreferences::default())
         }
-        Err(error) => Err(crate::vault::err(error)),
+        Err(error) => Err(crate::file_io::err(error)),
     }
 }
 
@@ -108,8 +108,8 @@ fn read_name(path: &std::path::Path) -> Result<String, String> {
 }
 
 fn save_preferences(path: &std::path::Path, data: &LauncherPreferences) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(data).map_err(crate::vault::err)?;
-    crate::vault::atomic_write(path, &bytes)
+    let bytes = serde_json::to_vec_pretty(data).map_err(crate::file_io::err)?;
+    crate::file_io::atomic_write(path, &bytes)
 }
 
 fn write_name(path: &std::path::Path, name: &str) -> Result<String, String> {
@@ -130,7 +130,7 @@ fn ensure_launcher(window: &tauri::WebviewWindow) -> Result<(), String> {
 pub fn restore_launcher_title(app: &tauri::AppHandle) -> Result<(), String> {
     let name = read_name(&preferences_path(app)?)?;
     if let Some(window) = app.get_webview_window("launcher") {
-        window.set_title(&name).map_err(crate::vault::err)?;
+        window.set_title(&name).map_err(crate::file_io::err)?;
     }
     Ok(())
 }
@@ -145,7 +145,7 @@ pub fn toolbox_get_name(window: tauri::WebviewWindow) -> Result<String, String> 
 pub fn toolbox_set_name(window: tauri::WebviewWindow, name: String) -> Result<String, String> {
     ensure_launcher(&window)?;
     let name = write_name(&preferences_path(window.app_handle())?, &name)?;
-    window.set_title(&name).map_err(crate::vault::err)?;
+    window.set_title(&name).map_err(crate::file_io::err)?;
     Ok(name)
 }
 

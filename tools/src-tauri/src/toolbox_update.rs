@@ -8,7 +8,7 @@ use serde::Serialize;
 use tauri::{ipc::Channel, Manager, ResourceId, State, Webview};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-use crate::{toolbox, toolbox_lifecycle, vault::err};
+use crate::{toolbox, toolbox_lifecycle, file_io::err};
 
 #[derive(Default)]
 pub struct UpdateState(AtomicBool);

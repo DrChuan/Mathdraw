@@ -1290,7 +1290,7 @@ export function validateDrawing(input: unknown): DrawingDocument {
   if (
     !d ||
     ![1, 2, 3, 4].includes(d.schemaVersion) ||
-    d.type !== "mindgrove-mathdraw" ||
+    !["mathdraw", "mindgrove-mathdraw"].includes(d.type) ||
     typeof d.id !== "string" ||
     typeof d.title !== "string" ||
     !["2d", "3d"].includes(d.dimension) ||

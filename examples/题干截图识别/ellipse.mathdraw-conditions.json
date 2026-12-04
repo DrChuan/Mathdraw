@@ -483,7 +483,7 @@
   "planar": {
     "document": {
       "schemaVersion": 4,
-      "type": "mindgrove-mathdraw",
+      "type": "mathdraw",
       "id": "recognition-3dadb910-5513-402a-aefe-857809f4551a",
       "title": "未命名绘图",
       "dimension": "2d",

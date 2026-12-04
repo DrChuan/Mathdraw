@@ -103,7 +103,7 @@ export default function DrawingApp() {
     if(!ready)return;
     const name=file.path?.split(/[\\/]/).at(-1)??doc.title;
     const state=busy?"处理中":dirty?"未保存":Object.keys(drafts).length?"未完成定义":"已保存";
-    void getCurrentWindow().setTitle(`${name} · ${state}${legacy?" · 旧格式":""} — ${new URLSearchParams(location.search).has("standalone")?"Mathdraw":"Mindgrove"} ${version}`).catch(e=>setError(`窗口标题更新失败：${message(e)}`));
+    void getCurrentWindow().setTitle(`${name} · ${state}${legacy?" · 旧格式":""} — MathDraw ${version}`).catch(e=>setError(`窗口标题更新失败：${message(e)}`));
   },[ready,file.path,doc.title,dirty,busy,Object.keys(drafts).length,legacy,version]);
   useEffect(() => {
     const closeMenus = (e: PointerEvent) => document.querySelectorAll<HTMLDetailsElement>(".drawing-app details.view-options[open]")
@@ -264,7 +264,7 @@ export default function DrawingApp() {
         await invoke<{ italic: boolean; data: number[] }[]>("drawing_fonts");
       for (const f of fonts) {
         const face = new FontFace(
-          "Mindgrove Times",
+          "MathDraw Times",
           new Uint8Array(f.data).buffer,
           { style: f.italic ? "italic" : "normal" },
         );

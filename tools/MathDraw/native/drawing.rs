@@ -1,4 +1,4 @@
-use crate::vault;
+use crate::file_io;
 use resvg::{tiny_skia, usvg};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -13,24 +13,25 @@ use tauri_plugin_dialog::DialogExt;
 
 #[derive(Default)]
 pub struct DrawingState {
+    pub(crate) exit_allowed: std::sync::atomic::AtomicBool,
     allowed: Mutex<HashSet<PathBuf>>,
     fonts: Mutex<Option<Arc<usvg::fontdb::Database>>>,
     menu: Mutex<(bool, Option<String>)>,
 }
 pub fn request_action(app: &tauri::AppHandle, action: &str) -> Result<(), String> {
     let state=app.state::<DrawingState>();
-    let mut menu=state.menu.lock().map_err(vault::err)?;
+    let mut menu=state.menu.lock().map_err(file_io::err)?;
     let deliver=menu.0 && app.get_webview_window("drawing").is_some();
     if !deliver { menu.1=Some(action.into()); }
     drop(menu);
     show(app)?;
-    if deliver { app.emit_to("drawing","drawing-file-action",action).map_err(vault::err)?; }
+    if deliver { app.emit_to("drawing","drawing-file-action",action).map_err(file_io::err)?; }
     Ok(())
 }
 #[tauri::command]
 pub fn drawing_menu_ready(window:tauri::WebviewWindow,state:State<'_,DrawingState>) -> Result<Option<String>,String> {
     drawing_only(&window)?;
-    let mut menu=state.menu.lock().map_err(vault::err)?;
+    let mut menu=state.menu.lock().map_err(file_io::err)?;
     menu.0=true;
     Ok(menu.1.take())
 }
@@ -52,15 +53,15 @@ fn dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let p = app
         .path()
         .app_config_dir()
-        .map_err(vault::err)?
+        .map_err(file_io::err)?
         .join("drawing");
-    fs::create_dir_all(&p).map_err(vault::err)?;
+    fs::create_dir_all(&p).map_err(file_io::err)?;
     Ok(p)
 }
 fn archive_name(content: &str) -> Result<String, String> {
-    let value: serde_json::Value = serde_json::from_str(content).map_err(vault::err)?;
+    let value: serde_json::Value = serde_json::from_str(content).map_err(file_io::err)?;
     let identity = value["id"].as_str().unwrap_or(content);
-    Ok(format!("draft-{}.json", vault::hash(identity.as_bytes())))
+    Ok(format!("draft-{}.json", file_io::hash(identity.as_bytes())))
 }
 fn validate_drafts(
     drafts: &Option<std::collections::HashMap<String, String>>,
@@ -81,7 +82,7 @@ fn check_json(content: &str) -> Result<(), String> {
     }
     let v: serde_json::Value = serde_json::from_str(content).map_err(|_| "绘图 JSON 无效")?;
     if (v["schemaVersion"] != 1 && v["schemaVersion"] != 2 && v["schemaVersion"] != 3 && v["schemaVersion"] != 4)
-        || v["type"] != "mindgrove-mathdraw"
+        || !matches!(v["type"].as_str(), Some("mathdraw" | "mindgrove-mathdraw"))
         || !v["objects"].is_array()
     {
         return Err("不是支持的数学绘图文件".into());
@@ -108,11 +109,11 @@ fn write_source(
     }
     if !replace_confirmed {
         let current = fs::read(destination).map_err(|_| "文件已被移动或删除，请另存为")?;
-        if Some(vault::hash(&current).as_str()) != expected {
+        if Some(file_io::hash(&current).as_str()) != expected {
             return Err("文件已被其他程序修改，请另存为以保留双方内容".into());
         }
     }
-    vault::atomic_write(destination, content.as_bytes())
+    file_io::atomic_write(destination, content.as_bytes())
 }
 fn drawing_only(window: &tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != "drawing" {
@@ -122,21 +123,21 @@ fn drawing_only(window: &tauri::WebviewWindow) -> Result<(), String> {
 }
 pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("drawing") {
-        w.show().map_err(vault::err)?;
-        w.unminimize().map_err(vault::err)?;
-        return w.set_focus().map_err(vault::err);
+        w.show().map_err(file_io::err)?;
+        w.unminimize().map_err(file_io::err)?;
+        return w.set_focus().map_err(file_io::err);
     }
     tauri::WebviewWindowBuilder::new(
         app,
         "drawing",
-        tauri::WebviewUrl::App("index.html?drawing=1".into()),
+        tauri::WebviewUrl::App("index.html?drawing=1&standalone=1".into()),
     )
-    .title("数学绘图 · Mindgrove")
+    .title("数学绘图 · MathDraw")
     .inner_size(1280., 860.)
     .min_inner_size(960., 640.)
     .resizable(true)
     .build()
-    .map_err(vault::err)?;
+    .map_err(file_io::err)?;
     Ok(())
 }
 #[tauri::command]
@@ -150,11 +151,11 @@ pub fn drawing_recover(
     if !p.exists() {
         return Ok(None);
     }
-    if p.metadata().map_err(vault::err)?.len() > LIMIT * 3 {
+    if p.metadata().map_err(file_io::err)?.len() > LIMIT * 3 {
         return Err("恢复草稿过大".into());
     }
     let mut file: DrawingFile =
-        serde_json::from_slice(&fs::read(p).map_err(vault::err)?).map_err(vault::err)?;
+        serde_json::from_slice(&fs::read(p).map_err(file_io::err)?).map_err(file_io::err)?;
     validate_recovery(&file)?;
     if let Some(path) = &file.path {
         let p = PathBuf::from(path);
@@ -163,7 +164,7 @@ pub fn drawing_recover(
                 .to_lowercase()
                 .ends_with(".mathdraw.json")
         {
-            state.allowed.lock().map_err(vault::err)?.insert(p);
+            state.allowed.lock().map_err(file_io::err)?.insert(p);
         } else {
             file.path = None;
             file.hash = None;
@@ -189,15 +190,15 @@ pub fn drawing_recover_save(
         if !state
             .allowed
             .lock()
-            .map_err(vault::err)?
+            .map_err(file_io::err)?
             .contains(&PathBuf::from(path))
         {
             return Err("请通过保存对话框选择文件".into());
         }
     }
-    let bytes = serde_json::to_vec(&file).map_err(vault::err)?;
-    vault::atomic_write(&dir(&app)?.join(archive_name(&file.content)?), &bytes)?;
-    vault::atomic_write(&dir(&app)?.join("recovery.json"), &bytes)
+    let bytes = serde_json::to_vec(&file).map_err(file_io::err)?;
+    file_io::atomic_write(&dir(&app)?.join(archive_name(&file.content)?), &bytes)?;
+    file_io::atomic_write(&dir(&app)?.join("recovery.json"), &bytes)
 }
 #[tauri::command]
 pub async fn drawing_open(
@@ -217,18 +218,18 @@ pub async fn drawing_open(
         };
         let path = p
             .into_path()
-            .map_err(vault::err)?
+            .map_err(file_io::err)?
             .canonicalize()
-            .map_err(vault::err)?;
-        if path.metadata().map_err(vault::err)?.len() > LIMIT {
+            .map_err(file_io::err)?;
+        if path.metadata().map_err(file_io::err)?.len() > LIMIT {
             return Err("绘图文件不能超过 8 MB".into());
         }
-        let content = fs::read_to_string(&path).map_err(vault::err)?;
+        let content = fs::read_to_string(&path).map_err(file_io::err)?;
         check_json(&content)?;
         let archive = dir(&app)?.join(archive_name(&content)?);
         let drafts =
-            if archive.exists() && archive.metadata().map_err(vault::err)?.len() <= LIMIT * 3 {
-                serde_json::from_slice::<DrawingFile>(&fs::read(archive).map_err(vault::err)?)
+            if archive.exists() && archive.metadata().map_err(file_io::err)?.len() <= LIMIT * 3 {
+                serde_json::from_slice::<DrawingFile>(&fs::read(archive).map_err(file_io::err)?)
                     .ok()
                     .and_then(|f| f.ui_draft)
             } else {
@@ -238,10 +239,10 @@ pub async fn drawing_open(
         app.state::<DrawingState>()
             .allowed
             .lock()
-            .map_err(vault::err)?
+            .map_err(file_io::err)?
             .insert(path.clone());
         Ok(Some(DrawingFile {
-            hash: Some(vault::hash(content.as_bytes())),
+            hash: Some(file_io::hash(content.as_bytes())),
             saved_content: Some(content.clone()),
             ui_draft: drafts,
             source_version: None,
@@ -250,7 +251,7 @@ pub async fn drawing_open(
         }))
     })
     .await
-    .map_err(vault::err)?
+    .map_err(file_io::err)?
 }
 #[tauri::command]
 pub async fn drawing_save(
@@ -276,7 +277,7 @@ pub async fn drawing_save(
             else {
                 return Ok(None);
             };
-            let mut p = p.into_path().map_err(vault::err)?;
+            let mut p = p.into_path().map_err(file_io::err)?;
             if !p
                 .to_string_lossy()
                 .to_lowercase()
@@ -292,14 +293,14 @@ pub async fn drawing_save(
             PathBuf::from(path.unwrap())
         };
         let state = app.state::<DrawingState>();
-        let mut allowed = state.allowed.lock().map_err(vault::err)?;
+        let mut allowed = state.allowed.lock().map_err(file_io::err)?;
         if !picked && !allowed.contains(&destination) {
             return Err("文件未通过对话框授权".into());
         }
         write_source(&destination, &content, hash.as_deref(), picked)?;
         allowed.insert(destination.clone());
         Ok(Some(DrawingFile {
-            hash: Some(vault::hash(content.as_bytes())),
+            hash: Some(file_io::hash(content.as_bytes())),
             saved_content: Some(content.clone()),
             ui_draft: None,
             source_version: None,
@@ -308,11 +309,11 @@ pub async fn drawing_save(
         }))
     })
     .await
-    .map_err(vault::err)?
+    .map_err(file_io::err)?
 }
 fn fonts(app: &tauri::AppHandle) -> Result<Arc<usvg::fontdb::Database>, String> {
     let state = app.state::<DrawingState>();
-    let mut cache = state.fonts.lock().map_err(vault::err)?;
+    let mut cache = state.fonts.lock().map_err(file_io::err)?;
     if let Some(db) = &*cache {
         return Ok(db.clone());
     }
@@ -369,7 +370,7 @@ pub fn drawing_check_text(
         let id = font_id(&db, italic)?;
         let missing = db
             .with_face_data(id, |data, index| {
-                let face = ttf_parser::Face::parse(data, index).map_err(vault::err)?;
+                let face = ttf_parser::Face::parse(data, index).map_err(file_io::err)?;
                 Ok::<_, String>(
                     text.chars()
                         .filter(|c| !c.is_whitespace() && face.glyph_index(*c).is_none())
@@ -426,13 +427,13 @@ pub async fn drawing_choose_fonts(
             return Ok(false);
         };
         let directory = dir(&app)?.join("fonts");
-        fs::create_dir_all(&directory).map_err(vault::err)?;
+        fs::create_dir_all(&directory).map_err(file_io::err)?;
         for file in files {
-            let p = file.into_path().map_err(vault::err)?;
-            if p.metadata().map_err(vault::err)?.len() > 20 * 1024 * 1024 {
+            let p = file.into_path().map_err(file_io::err)?;
+            if p.metadata().map_err(file_io::err)?.len() > 20 * 1024 * 1024 {
                 return Err("字体文件过大".into());
             }
-            let bytes = fs::read(&p).map_err(vault::err)?;
+            let bytes = fs::read(&p).map_err(file_io::err)?;
             let mut db = usvg::fontdb::Database::new();
             db.load_font_data(bytes.clone());
             if !db.faces().any(|f| {
@@ -442,7 +443,7 @@ pub async fn drawing_choose_fonts(
             }) {
                 return Err("请选择真实的 Times New Roman 字体文件".into());
             }
-            vault::atomic_write(
+            file_io::atomic_write(
                 &directory.join(format!("{}.ttf", uuid::Uuid::new_v4())),
                 &bytes,
             )?;
@@ -450,11 +451,11 @@ pub async fn drawing_choose_fonts(
         *app.state::<DrawingState>()
             .fonts
             .lock()
-            .map_err(vault::err)? = None;
+            .map_err(file_io::err)? = None;
         Ok(true)
     })
     .await
-    .map_err(vault::err)?
+    .map_err(file_io::err)?
 }
 fn validate_svg(svg: &str, db: &usvg::fontdb::Database) -> Result<(), String> {
     if svg.len() as u64 > LIMIT {
@@ -466,16 +467,16 @@ fn validate_svg(svg: &str, db: &usvg::fontdb::Database) -> Result<(), String> {
         "rect",
     ];
     loop {
-        match reader.read_event().map_err(vault::err)? {
+        match reader.read_event().map_err(file_io::err)? {
             quick_xml::events::Event::Start(e) | quick_xml::events::Event::Empty(e) => {
                 let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
                 if !allowed.contains(&name.as_str()) {
                     return Err("导出包含不支持的 SVG 元素".into());
                 }
                 for a in e.attributes() {
-                    let a = a.map_err(vault::err)?;
+                    let a = a.map_err(file_io::err)?;
                     let key = String::from_utf8_lossy(a.key.as_ref());
-                    let value = a.unescape_value().map_err(vault::err)?;
+                    let value = a.unescape_value().map_err(file_io::err)?;
                     if key.contains("href")
                         || key.starts_with("on")
                         || key == "style"
@@ -486,12 +487,12 @@ fn validate_svg(svg: &str, db: &usvg::fontdb::Database) -> Result<(), String> {
                 }
             }
             quick_xml::events::Event::Text(t) => {
-                let text = t.xml_content().map_err(vault::err)?;
+                let text = t.xml_content().map_err(file_io::err)?;
                 for italic in [false, true] {
                     let id = font_id(db, italic)?;
                     let unsupported = db
                         .with_face_data(id, |data, index| {
-                            let face = ttf_parser::Face::parse(data, index).map_err(vault::err)?;
+                            let face = ttf_parser::Face::parse(data, index).map_err(file_io::err)?;
                             Ok::<_, String>(
                                 text.chars()
                                     .filter(|c| {
@@ -513,8 +514,8 @@ fn validate_svg(svg: &str, db: &usvg::fontdb::Database) -> Result<(), String> {
                 return Err("导出 SVG 格式不受支持".into())
             }
             quick_xml::events::Event::GeneralRef(r) => {
-                let raw = format!("&{};", r.decode().map_err(vault::err)?);
-                quick_xml::escape::unescape(&raw).map_err(vault::err)?;
+                let raw = format!("&{};", r.decode().map_err(file_io::err)?);
+                quick_xml::escape::unescape(&raw).map_err(file_io::err)?;
             }
             _ => {}
         }
@@ -541,7 +542,7 @@ pub async fn drawing_export(
             font_family: "Times New Roman".into(),
             ..Default::default()
         };
-        let tree = usvg::Tree::from_str(&svg, &options).map_err(vault::err)?;
+        let tree = usvg::Tree::from_str(&svg, &options).map_err(file_io::err)?;
         let output = if format == "svg" {
             tree.to_string(&usvg::WriteOptions::default()).into_bytes()
         } else {
@@ -567,10 +568,10 @@ pub async fn drawing_export(
                     .collect::<Vec<_>>();
                 app.clipboard()
                     .write_image(&tauri::image::Image::new_owned(rgba, width, height))
-                    .map_err(vault::err)?;
+                    .map_err(file_io::err)?;
                 return Ok(Some("已复制图片".into()));
             }
-            pixmap.encode_png().map_err(vault::err)?
+            pixmap.encode_png().map_err(file_io::err)?
         };
         let filename = format!("数学绘图.{format}");
         let Some(p) = app
@@ -583,7 +584,7 @@ pub async fn drawing_export(
         else {
             return Ok(None);
         };
-        let mut path = p.into_path().map_err(vault::err)?;
+        let mut path = p.into_path().map_err(file_io::err)?;
         if path
             .extension()
             .is_none_or(|e| e.to_string_lossy().to_lowercase() != format)
@@ -593,11 +594,11 @@ pub async fn drawing_export(
         if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err("导出目标不能是符号链接".into());
         }
-        vault::atomic_write(&path, &output)?;
+        file_io::atomic_write(&path, &output)?;
         Ok(Some(path.to_string_lossy().into_owned()))
     })
     .await
-    .map_err(vault::err)?
+    .map_err(file_io::err)?
 }
 #[tauri::command]
 pub fn drawing_finish_close(
@@ -608,20 +609,16 @@ pub fn drawing_finish_close(
 ) -> Result<(), String> {
     drawing_only(&window)?;
     if !approved {
-        if app.get_webview_window("main").is_some() {
-            app.emit_to("main", "app-exit-cancelled", ())
-                .map_err(vault::err)?;
-        }
         return Ok(());
     }
     if exit {
-        app.state::<crate::AppState>()
+        app.state::<DrawingState>()
             .exit_allowed
             .store(true, std::sync::atomic::Ordering::SeqCst);
         app.exit(0);
     } else {
-        *app.state::<DrawingState>().menu.lock().map_err(vault::err)?=(false,None);
-        window.destroy().map_err(vault::err)?;
+        *app.state::<DrawingState>().menu.lock().map_err(file_io::err)?=(false,None);
+        window.destroy().map_err(file_io::err)?;
     }
     Ok(())
 }
@@ -630,11 +627,13 @@ pub fn drawing_finish_close(
 mod tests {
     use super::*;
     fn source(title: &str) -> String {
-        serde_json::json!({"schemaVersion":1,"type":"mindgrove-mathdraw","objects":[],"title":title}).to_string()
+        serde_json::json!({"schemaVersion":1,"type":"mathdraw","objects":[],"title":title}).to_string()
     }
     #[test]
     fn validates_source_envelope_and_size() {
-        assert!(check_json(&source("test")).is_ok());
+        let current = source("test");
+        assert!(check_json(&current).is_ok());
+        assert!(check_json(&current.replace("\"mathdraw\"", "\"mindgrove-mathdraw\"")).is_ok());
         assert!(check_json("{}").is_err());
         assert!(check_json("{bad").is_err());
         assert!(check_json(&"x".repeat(LIMIT as usize + 1)).is_err());
@@ -685,7 +684,7 @@ mod tests {
         let path = tmp.path().join("test.mathdraw.json");
         let (a, b, c) = (source("A"), source("B"), source("C"));
         write_source(&path, &a, None, true).unwrap();
-        let hash = vault::hash(a.as_bytes());
+        let hash = file_io::hash(a.as_bytes());
         write_source(&path, &b, Some(&hash), false).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), b);
         assert!(write_source(&path, &c, Some(&hash), false).is_err());
@@ -770,7 +769,7 @@ mod tests {
 
 fn check_condition_configuration(content: &str) -> Result<(), String> {
     if content.len() > 8 * 1024 * 1024 { return Err("条件配置不能超过 8 MB".into()); }
-    let value: serde_json::Value = serde_json::from_str(content).map_err(vault::err)?;
+    let value: serde_json::Value = serde_json::from_str(content).map_err(file_io::err)?;
     if value["format"].as_str() != Some("mathdraw-conditions") || !matches!(value["version"].as_u64(), Some(1 | 2)) {
         return Err("不是受支持的条件作图配置文件".into());
     }
@@ -783,22 +782,22 @@ pub async fn drawing_conditions_open(app:tauri::AppHandle,window:tauri::WebviewW
     drawing_only(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let Some(p)=app.dialog().file().set_title("加载条件作图配置").add_filter("条件作图配置", &["mathdraw-conditions.json"]).blocking_pick_file() else{return Ok(None);};
-        let path=p.into_path().map_err(vault::err)?;
-        if fs::metadata(&path).map_err(vault::err)?.len()>8*1024*1024{return Err("条件配置不能超过 8 MB".into());}
-        let content=fs::read_to_string(&path).map_err(vault::err)?;check_condition_configuration(&content)?;
+        let path=p.into_path().map_err(file_io::err)?;
+        if fs::metadata(&path).map_err(file_io::err)?.len()>8*1024*1024{return Err("条件配置不能超过 8 MB".into());}
+        let content=fs::read_to_string(&path).map_err(file_io::err)?;check_condition_configuration(&content)?;
         Ok(Some(ConditionConfigurationFile{path:path.to_string_lossy().into_owned(),content}))
-    }).await.map_err(vault::err)?
+    }).await.map_err(file_io::err)?
 }
 #[tauri::command]
 pub async fn drawing_conditions_save(app:tauri::AppHandle,window:tauri::WebviewWindow,content:String)->Result<Option<String>,String>{
     drawing_only(&window)?;check_condition_configuration(&content)?;
     tauri::async_runtime::spawn_blocking(move || {
         let Some(p)=app.dialog().file().set_title("保存条件作图配置").set_file_name("条件作图.mathdraw-conditions.json").add_filter("条件作图配置", &["mathdraw-conditions.json"]).blocking_save_file() else{return Ok(None);};
-        let mut path=p.into_path().map_err(vault::err)?;
+        let mut path=p.into_path().map_err(file_io::err)?;
         if !path.to_string_lossy().to_lowercase().ends_with(".mathdraw-conditions.json") {
             path.set_file_name(format!("{}.mathdraw-conditions.json",path.file_name().unwrap_or_default().to_string_lossy()));
         }
-        vault::atomic_write(&path,content.as_bytes())?;
+        file_io::atomic_write(&path,content.as_bytes())?;
         Ok(Some(path.to_string_lossy().into_owned()))
-    }).await.map_err(vault::err)?
+    }).await.map_err(file_io::err)?
 }

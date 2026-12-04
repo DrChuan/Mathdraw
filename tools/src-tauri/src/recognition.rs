@@ -82,7 +82,7 @@ impl Default for Settings {
     }
 }
 fn only(window: &tauri::WebviewWindow) -> Result<(), String> {
-    if !matches!(window.label(), "main" | "drawing" | "slides") {
+    if !matches!(window.label(), "drawing" | "slides") {
         Err("仅工具窗口可识别题干".into())
     } else {
         Ok(())
@@ -151,7 +151,7 @@ fn settings(app: &tauri::AppHandle) -> Result<Settings, String> {
             let bytes = fs::read(old).map_err(|_| "读取识别设置失败")?;
             let s: Settings = serde_json::from_slice(&bytes).map_err(|_| "识别设置格式无效")?;
             validate(&s)?;
-            crate::vault::atomic_write(&p, &bytes)?;
+            crate::file_io::atomic_write(&p, &bytes)?;
             return Ok(s);
         }
         return Ok(Settings::default());
@@ -225,7 +225,7 @@ pub fn recognition_save_settings(
             settings.credential_saved = Some(true);
         }
     }
-    crate::vault::atomic_write(
+    crate::file_io::atomic_write(
         &path(&app)?,
         &serde_json::to_vec(&settings).map_err(|_| "识别设置无效")?,
     )

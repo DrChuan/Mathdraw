@@ -1,13 +1,11 @@
 import React, { Suspense, lazy } from "react";
 import ReactDOM from "react-dom/client";
-import "@xyflow/react/dist/style.css";
 import "katex/dist/katex.min.css";
 import "./styles.css";
 import "./toolboxTheme.css";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { applyToolboxTheme } from "./toolboxTheme";
-const App = lazy(() => import("./App"));
 const Toolbox = lazy(() => import("./Toolbox"));
 const ToolboxRecognition = lazy(() => import("./ToolboxRecognition"));
 const mode = new URLSearchParams(window.location.search);
@@ -27,7 +25,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <DrawingApp />
       </Suspense>
     ) : (
-      <Suspense fallback={null}><App /></Suspense>
+      <Suspense fallback={null}><Toolbox /></Suspense>
     )}
   </React.StrictMode>,
 );
