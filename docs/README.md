@@ -15,7 +15,7 @@
 
 - [解析求解优化进度](解析求解优化进度.md)：最近精确后端的实际改动、验证、未发布状态和边界。
 - [按条件作图计算逻辑与解析求解演进](按条件作图计算逻辑与解析求解演进.md)：较早的求解路线分析与演进设计，部分“未实现”描述已被后续优化更新。
-- `解析求解第一批修复.patch`、`解析求解优化完整补丁.patch`：以相应备份提交为基准的历史审查/恢复材料，不要自动重复应用到已经修改的源码。
+- 解析求解的历史补丁可从拆分前的提交查阅。
 - [平面条件作图用法](../平面条件作图说明.md)、[曲线与度量条件](../按条件作图-曲线与度量.md)：用户输入方式。
 - [早期构造路线](../tools/CONSTRAINT_SOLVER.md)、[空间工具](../tools/SPATIAL_TOOLS.md)、[空间核查](../tools/SPATIAL_AUDIT_20261023.md)、[常驻预览与自由度记录](../tools/LIVE_CONSTRAINT_PREVIEW.md)。
 - [一键发布详解](../scripts/README-toolbox-release.md)、[Windows 打包详解](../scripts/README-windows-packaging.md)。
