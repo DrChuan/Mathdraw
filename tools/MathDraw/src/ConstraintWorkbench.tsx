@@ -1,3 +1,6 @@
+import { ConstraintPreviewMotion } from "./ConstraintPreviewMotion";
+import { ConstraintFreedom } from "./ConstraintFreedom";
+import { ToolWindow } from "../../src/ToolWindow";
 import {submitConstraintDrawing} from './constraintSubmission';
 import RecentChanges from './RecentChanges';
 import {ConfigurationMenu,SolverStatus} from './ConstraintUI';
@@ -38,8 +41,8 @@ export default function ConstraintWorkbench(props:WorkbenchProps){
   const openRecognition=(q?:RecognizedQuestion)=>{setRecord(q);setRecognizing(true);};
   const previewDoc=useRef(newDrawing());
   const renderPreview=(c:ConstraintConfiguration)=>{const p={docRef:previewDoc,change:()=>false,close:()=>{},highlight:()=>{},initial:c,embedded:true};const key=JSON.stringify([c.mode,c.points,c.segments,c.conditions,c.planar]);return c.mode==='spatial'?<SpatialConstraintWorkbench key={key} {...p}/>:<PlanarConstraintWorkbench key={key} {...p}/>;};
-  return <><div hidden={recognizing}>{planar?<PlanarConstraintWorkbench key={sequence} {...props} initial={initial} openRecognition={openRecognition}/>:<SpatialConstraintWorkbench key={sequence} {...props} initial={initial} openRecognition={openRecognition}/>}</div>
-    {recognizing&&<RecognitionDialog initial={record} close={()=>setRecognizing(false)} preview={renderPreview} accept={c=>{setImported(alignRecognitionOrigin(c,props.docRef.current));setSequence(v=>v+1);setRecognizing(false);}}/>}</>;
+  return <>{planar?<PlanarConstraintWorkbench key={sequence} {...props} initial={initial} openRecognition={openRecognition}/>:<SpatialConstraintWorkbench key={sequence} {...props} initial={initial} openRecognition={openRecognition}/>}
+    {recognizing&&<ToolWindow layout="workspace" title="从题干截图导入" onClose={()=>setRecognizing(false)}><RecognitionDialog initial={record} close={()=>setRecognizing(false)} preview={renderPreview} accept={c=>{setImported(alignRecognitionOrigin(c,props.docRef.current));setSequence(v=>v+1);setRecognizing(false);}}/></ToolWindow>}</>;
 }
 function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,initial,openRecognition,embedded}:WorkbenchProps) {
   const [points,setPoints]=useState(existing?.problem.points.join(" ")??""),
@@ -65,7 +68,8 @@ function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,init
     if(list.length>200)throw new Error("最多支持 200 条条件");
     const p={mode:'spatial' as const,points:names,segments:edges,conditions:list,curves,recognition};validateProblem(p);return p;
   };
-  const live=useLiveConstraints({documentId:docRef.current.id,inputKey:JSON.stringify([points,segments,conditions,rowDrafts,curves]),build:getProblem,accept:(p,r)=>{
+  const problemKey=JSON.stringify([points,segments,conditions,rowDrafts,curves]);
+  const live=useLiveConstraints({documentId:docRef.current.id,initial:existing?{result:existing.result,branch:existing.activeBranch}:undefined,inputKey:problemKey,build:getProblem,accept:(p,r)=>{
     setProblem(p);setResult(r);setBranch(0);setPlaneNames(v=>v.length===3&&v.every(n=>p.points.includes(n))?v:p.points.slice(0,3));if(p.points.length<3)setKeepPlacement(true);
   }});
   const solver=live.solver;
@@ -85,21 +89,28 @@ function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,init
       setDeclareOpen(false);
     }catch(e){throw new Error(text(e));}
   };
+  const placementKey=JSON.stringify([branch,keepPlacement,planeNames,targetPlane,side,orientationPoint,mirrored]);
+  const movedPlacement=useRef<{problem:ConstraintProblem;key:string;pose:DrawingSolutionSet['placement']}|undefined>(undefined);
+  const readyForMotion=useRef(false);readyForMotion.current=live.ready;
   const previewModel=useMemo(()=>{
     if(!result?.branches.length||!problem)return undefined;
     let set:DrawingSolutionSet={...solutionSetObject(problem,result),...(existing?{name:existing.name,symbol:existing.symbol,style:existing.style,placement:existing.placement}:{}),id:rootId.current,activeBranch:branch,driver:driver&&problem.points.includes(driver)?driver:undefined};
-    if(!keepPlacement&&planeNames.length===3)try{
-      set=placeOnPlane(set,planeNames as [string,string,string],side,orientationPoint||undefined);
-      const plane=docRef.current.planes.find(p=>p.id===targetPlane);
-      if(plane) {
-        const normal=cross(plane.u,plane.v),map=(p:typeof normal)=>add(mul(plane.u,p[0]),add(mul(plane.v,p[1]),mul(normal,p[2])));
-        set={...set,placement:{origin:add(plane.origin,map(set.placement.origin)),x:map(set.placement.x),y:map(set.placement.y),z:map(set.placement.z)}};
-      }
-    }catch{/* The place action reports invalid plane selections. */}
-    if(mirrored)set=mirrorSolutionSet(set,!keepPlacement?docRef.current.planes.find(p=>p.id===targetPlane)?.v:undefined);
+    const fixed=movedPlacement.current;
+    if(fixed?.problem===problem&&fixed.key===placementKey)set={...set,placement:fixed.pose};
+    else {
+      if(!keepPlacement&&planeNames.length===3)try{
+        set=placeOnPlane(set,planeNames as [string,string,string],side,orientationPoint||undefined);
+        const plane=docRef.current.planes.find(p=>p.id===targetPlane);
+        if(plane) {
+          const normal=cross(plane.u,plane.v),map=(p:typeof normal)=>add(mul(plane.u,p[0]),add(mul(plane.v,p[1]),mul(normal,p[2])));
+          set={...set,placement:{origin:add(plane.origin,map(set.placement.origin)),x:map(set.placement.x),y:map(set.placement.y),z:map(set.placement.z)}};
+        }
+      }catch{/* The place action reports invalid plane selections. */}
+      if(mirrored)set=mirrorSolutionSet(set,!keepPlacement?docRef.current.planes.find(p=>p.id===targetPlane)?.v:undefined);
+    }
     const d=installSolutionSet(newDrawing(),set);d.id=previewDocId.current;d.view.axes=false;d.objects=d.objects.filter(o=>o.kind!=="point"||o.construction.type!=="origin");
     return {set,doc:d};
-  },[result,problem,branch,keepPlacement,planeNames,targetPlane,existing,docRef,side,orientationPoint,driver,mirrored]);
+  },[result,problem,branch,keepPlacement,planeNames,targetPlane,existing,docRef,side,orientationPoint,driver,mirrored,placementKey]);
   const fit=useRef<{scale:number;center:Vec2}|undefined>(undefined),[fitRevision,setFitRevision]=useState(0);
   const preview=useMemo(()=>{
     if(!previewModel||!problem)return undefined;
@@ -123,7 +134,7 @@ function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,init
       if(!live.ready)throw new Error("当前条件尚未满足，不能确认旧预览");
       if(JSON.stringify(docRef.current)!==baseline.current)throw new Error("画布在预览期间已变化，请重新打开条件作图");
       if(!preview||!problem)throw new Error("请先求得可行构型");
-      if(!keepPlacement)placeOnPlane(preview.set,planeNames as [string,string,string],side,orientationPoint||undefined);
+      if(!keepPlacement&&(movedPlacement.current?.problem!==problem||movedPlacement.current.key!==placementKey))placeOnPlane(preview.set,planeNames as [string,string,string],side,orientationPoint||undefined);
       const current=docRef.current;
       if(existing&&!current.objects.some(o=>o.id===existing.id&&o.kind==="solutionSet"))throw new Error("该解集已删除，请重新创建");
       const target=recognition&&current.dimension!=='3d'?{...current,dimension:'3d' as const,view:{...current.view,mode:'space' as const,angle:-22}}:current;const next=installSolutionSet(target,preview.set);
@@ -164,12 +175,18 @@ function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,init
   };
   const badge=result?.method==="construction"?"解析构造":result?.method==="hybrid"?"解析 + 近似求解":result?.method==="numerical"?"近似求解":"求解方式未记录";
   useEffect(()=>{if(!initial)return;const c=initial;setRecognition(c.recognition);setPoints(c.points);setSegments(c.segments);setCurves(c.curves??[]);setConditions(c.conditions.flatMap(v=>parseConditions(v.source,pointNames(c.points),v.id,c.curves??[]).map(p=>({...p,enabled:v.enabled}))));setKeepPlacement(true);},[]);
+  const updatePreview:DrawingChange=next=>{
+    const set=next.objects.find(o=>o.id===rootId.current);if(set?.kind!=="solutionSet")return false;
+    if(!readyForMotion.current||!problem)return false;
+    if(set.activeBranch===branch&&set.result.branches[branch]?.positions!==result?.branches[branch]?.positions){
+      movedPlacement.current={problem,key:placementKey,pose:set.placement};
+    }else movedPlacement.current=undefined;
+    live.remember(set.result,set.activeBranch);setResult(set.result);setBranch(set.activeBranch);setDriver(set.driver);return true;
+  };
   const controls=preview&&<>
     <details><summary>视角微调</summary><div className="constraint-orbit-sliders"><label>水平<input type="range" aria-label="预览水平旋转" min={-180} max={180} step={1} value={yaw} onChange={e=>setYaw(Number(e.target.value))}/></label><label>俯仰<input type="range" aria-label="预览俯仰" min={-85} max={85} step={1} value={pitch} onChange={e=>setPitch(Number(e.target.value))}/></label></div></details>
 
-    <ConstraintSetControls set={preview.set} docRef={previewDocRef} change={next=>{
-      const set=next.objects.find(o=>o.id===rootId.current);if(set?.kind!=="solutionSet")return false;live.remember(set.result,set.activeBranch);setResult(set.result);setBranch(set.activeBranch);setDriver(set.driver);return true;
-    }} mirror={()=>setMirrored(v=>!v)}/>
+    <ConstraintSetControls set={preview.set} docRef={previewDocRef} change={updatePreview} mirror={()=>setMirrored(v=>!v)}/>
     <details className="constraint-solver-details"><summary>求解详情</summary>    <div className={`constraint-method ${result?.method==="construction"?"analytic":"numeric"}`}><strong>{badge}</strong>
       {result?.method==="construction"?<small>通过几何构造得到；坐标使用浮点数计算并回代校验。</small>:<p>{result?.approximationReason??(result?.method?"当前构造规则未能直接完成全部关联关系，使用数值逼近；这不表示没有解析解。":"该旧解集没有记录求解方式，可重新求解。")}</p>}
     </div>
@@ -177,7 +194,7 @@ function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,init
     <details className="constraint-coordinates"><summary>点坐标</summary>{problem?.points.map(n=>{
       const value=exactCoordinates(constraintPoint(preview.set,n));return <div key={n}><FormulaPreview source={`${n}${value.approximate?"\\approx":"="}${mathPreview(value.source)}`}/></div>;
     })}</details>
-    
+
   </>;
   const placement=<section className="constraint-placement"><strong>放置平面</strong>
     <label className="constraint-inline"><input type="checkbox" checked={keepPlacement} disabled={(problem?.points.length??0)<3} onChange={e=>setKeepPlacement(e.target.checked)}/>{existing?"保持当前放置位置":"保持原始位置"}</label>
@@ -186,8 +203,8 @@ function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,init
       <label>参考点所在一侧<select value={side} onChange={e=>setSide(Number(e.target.value) as 1|-1)}><option value={1}>平面上方</option><option value={-1}>平面下方</option></select></label>
       <label>目标工作平面<select value={targetPlane} onChange={e=>setTargetPlane(e.target.value)}>{docRef.current.planes.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></>}
   </section>;
-  const visual=<><div className="constraint-visual">
-            {preview?<><div className="constraint-view-controls"><span>拖动旋转</span><button onClick={()=>{fit.current=undefined;setFitRevision(v=>v+1);}}>全图</button><button onClick={()=>{setYaw(-22);setPitch(0);}}>复位</button></div>
+  const visual=<><ConstraintFreedom branch={result?.branches[branch]} status={live.status}/><div className="constraint-visual">
+            {preview?<><div className="constraint-view-controls"><span>拖点调整 · 拖空白旋转</span><button onClick={()=>{fit.current=undefined;setFitRevision(v=>v+1);}}>全图</button><button onClick={()=>{setYaw(-22);setPitch(0);}}>复位</button></div>
               <svg viewBox="0 0 480 340" aria-label="约束构型预览，拖动旋转" role="img"
                 onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);rotation.current={pointer:e.pointerId,x:e.clientX,y:e.clientY,yaw,pitch};}}
                 onPointerMove={e=>{const r=rotation.current;if(!r||r.pointer!==e.pointerId)return;setYaw(((r.yaw+(e.clientX-r.x)*.5+540)%360)-180);setPitch(Math.max(-85,Math.min(85,r.pitch+(e.clientY-r.y)*.35)));}}
@@ -195,6 +212,7 @@ function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,init
                 {preview.scene.paths.map((p,i)=><g key={i}><path d={shaftData(p)} fill="none" stroke={p.color??"#24314a"} strokeWidth={p.width} strokeDasharray={p.dashed?"5 4":undefined}/>{p.arrow&&<path d={arrowData(p.points,p.width)} fill={p.color??"#24314a"}/>}</g>)}
                 {preview.scene.dots.map(p=><circle key={p.id} cx={p.p[0]} cy={p.p[1]} r={p.radius} fill="#24314a"/>)}
                 {preview.scene.texts.map((t,i)=><text key={i} x={t.p[0]} y={t.p[1]} fontSize={t.fontSize} fontFamily="Times New Roman" fontStyle={t.italic?"italic":"normal"}>{labelPlainText(t.text)}</text>)}
+                <ConstraintPreviewMotion dots={preview.scene.dots} docRef={previewDocRef} enabled={!embedded&&live.ready} change={updatePreview} onError={setError}/>
               </svg>
 
             </>:<div className="constraint-preview-empty">添加点、线或声明图形后，将自动生成预览。</div>}
@@ -213,7 +231,9 @@ function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,init
           </section>
           {declarationNotice&&<div className="constraint-declaration-notice" role="status">{declarationNotice}</div>}
           <ConstraintCurves points={points} curves={curves} conditions={conditions} change={value=>{invalidate();setCurves(value);}} onError={setError}/>
-          <ConditionInput key={inputKey} points={points} segments={segments} curves={curves} conditions={conditions} append={append} onError={setError}/>
+          <ConditionInput key={inputKey} points={points} segments={segments} curves={curves} conditions={conditions} trial={{documentId:docRef.current.id,revision:problemKey,branch:result?.branches[branch],build:sources=>{
+            const p=getProblem();return {...p,conditions:[...p.conditions,...sources.flatMap(s=>parseConditions(s,p.points,undefined,p.curves))]};
+          }}} append={append} onError={setError}/>
           <section className="constraint-condition-list"><div className="constraint-section-heading"><strong>条件 <small>{conditions.length}</small></strong><small>点击编辑</small></div><div className="constraint-condition-flow">
             {!conditions.length&&<p className="constraint-empty-list">添加图形或录入第一个条件。</p>}
             {conditions.map((c,i)=><div key={c.id} className={`constraint-condition-chip ${!c.enabled?"disabled":""} ${editingCondition===c.id?"editing":""} ${undoInput.current&&(!undoInput.current.conditions.some(o=>o.id===c.id&&o.source===(rowDrafts[c.id]??c.source)&&o.enabled===c.enabled))?"changed":""}`}>
@@ -232,9 +252,9 @@ function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,init
       </div>
       {(error||solver.error)&&<div role="alert" className="constraint-error">{error||solver.error}</div>}
       <footer><button disabled={!undoInput.current} onClick={()=>{const v=undoInput.current;if(!v)return;live.invalidate();setPoints(v.points);setSegments(v.segments);setConditions(v.conditions);setRowDrafts(v.rowDrafts);setCurves(v.curves);setEditingCondition(undefined);setError("");undoInput.current=undefined;}}>撤销本次变更</button><span>{live.ready&&currentBranch?`${result?.branches.length} 个构型 · ${currentBranch.dof} 个自由度`:live.status==='pending'?'更新中…':'待处理'}</span><button disabled={!live.ready||fileBusy||!!editingCondition} className="primary" onClick={place}>{existing?'更新图形':'放入绘图区'}</button></footer>
-      {declareOpen&&<div className="constraint-shape-overlay" onPointerDown={e=>{if(e.target===e.currentTarget)setDeclareOpen(false);}} onKeyDown={e=>{e.stopPropagation();if(e.key==="Escape"&&!e.nativeEvent.isComposing)setDeclareOpen(false);}}>
-        <section className="constraint-shape-modal" role="dialog" aria-modal="true" aria-label="声明图形"><header><strong>声明图形</strong><button autoFocus aria-label="关闭图形声明" onClick={()=>setDeclareOpen(false)}>×</button></header><ShapeDeclaration add={declareShape}/></section>
-      </div>}
+      {declareOpen&&<ToolWindow title="声明图形" onClose={()=>setDeclareOpen(false)}><div className="constraint-shape-overlay" onPointerDown={e=>{if(e.target===e.currentTarget)setDeclareOpen(false);}} onKeyDown={e=>{e.stopPropagation();if(e.key==="Escape"&&!e.nativeEvent.isComposing)setDeclareOpen(false);}}>
+        <section className="constraint-shape-modal" role="dialog" aria-label="声明图形"><header><strong>声明图形</strong><button autoFocus aria-label="关闭图形声明" onClick={()=>setDeclareOpen(false)}>×</button></header><ShapeDeclaration add={declareShape}/></section>
+      </div></ToolWindow>}
     </section>
   </div>;
 }

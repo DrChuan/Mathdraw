@@ -32,6 +32,20 @@ it('moving a known focus or an endpoint is an input update, not a violation of f
  expect(r.branches[0].positions.A).toEqual([3,1,0]);expect(r.precision).toBe('construction');expect(r.branches[0].dof).toBe(1);
  const e=planarEvaluator(next);expect(e.errors(e.encode(r.branches[0].positions,r.branches[0].values))).toEqual([]);
 });
+it('keeps an explicitly chosen line fixed during coordinate input motion',()=>{
+ const {d,problem,result}=scene();
+ const fixed=solveConstraints({id:2,problem,previous:result,reference:{branch:0,points:['B','C']}});
+ const set=solutionSetObject(problem,fixed),doc=installSolutionSet(d,set);
+ expect(constraintBinding(doc,find(doc,'B') as DrawingPoint)?.movable).toBe(false);
+ expect(constraintBinding(doc,find(doc,'A') as DrawingPoint)?.movable).toBe(true);
+ const next=updatePlanarInput(problem,find(d,'A').id,{target:[2.1,0,0]});
+ const moved=solveConstraints({id:3,problem:next,previous:fixed,budget:1000,inputReference:{branch:0}}).branches[0];
+ expect(moved.positions.A).toEqual([2.1,0,0]);
+ for(const name of ['B','C'])expect(moved.positions[name]).toEqual(fixed.branches[0].positions[name]);
+ expect(moved.explicitReference).toBe(true);
+ const conflict=updatePlanarInput(problem,find(d,'B').id,{target:[3,-2,0]});
+ expect(()=>solveConstraints({id:4,problem:conflict,previous:fixed,inputReference:{branch:0}})).toThrow(/固定参照/);
+});
 it('keeps fixed values and internal unknowns distinct from adjustable inputs',()=>{
  const {d,problem}=scene(),id=find(d,'k').id;
  const fixed=setPlanarRole(problem.planar!,id,'value','fixed');expect(planarRole(fixed,id,'value')).toBe('fixed');expect(()=>updatePlanarInput({...problem,planar:fixed},id,{field:'value',value:2})).toThrow(/不是可变输入/);

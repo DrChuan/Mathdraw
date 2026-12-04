@@ -164,3 +164,7 @@
 .expression-solution-set .constraint-configuration-controls{padding:0;border:0;margin:0;min-height:0}
 
 .coordinate-tangent-choices{flex:1 0 100%;min-width:0;display:flex;flex-wrap:wrap;gap:6px 12px;padding:6px 8px;border:1px solid #dfe7df;border-radius:6px;margin:2px 0}.constraint-dialog .coordinate-tangent-choices>label{display:flex;flex-direction:row;align-items:center;gap:5px}.constraint-dialog .coordinate-tangent-choices input[type=checkbox]{width:auto;height:auto}.coordinate-tangent-choices>label:has(input:not([type=checkbox])){flex:1 1 220px}.coordinate-tangent-choices input:not([type=checkbox]){min-width:0;flex:1}
+.constraint-freedom{position:sticky;top:0;z-index:2;display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;padding:8px 12px;background:#f3f8f4;border-bottom:1px solid #dce4dd;font-size:12px;color:#435b50;flex-shrink:0}
+.constraint-freedom strong{color:#244e3d;font-variant-numeric:tabular-nums}
+.constraint-preview-point{cursor:grab;touch-action:none}
+.constraint-preview-point:active{cursor:grabbing}

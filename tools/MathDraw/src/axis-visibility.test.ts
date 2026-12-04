@@ -3,7 +3,7 @@ import { newDrawing, type Vec3 } from "./types";
 import { add, cross, mul, unit, viewRay, type Mesh } from "./geometry";
 import { solidObject } from "./model";
 import { axisId } from "./axes";
-import { exportSvg, isOccluded, sceneFor, splitVisibilityExact } from "./scene";
+import { exportSvg, isOccluded, sceneFor, splitVisibilityExact, textBounds, type SceneBounds } from "./scene";
 
 const spatial = () => {
   const d = newDrawing(); d.dimension = "3d"; d.view.mode = "space";
@@ -12,6 +12,50 @@ const spatial = () => {
 const wall = (x0: number, x1: number, z = 1): Mesh => ({
   id: "wall", vertices: [[x0,-1,z],[x1,-1,z],[x1,1,z],[x0,1,z]],
   faces: [[0,1,2],[0,2,3]], edges: [], round: false,
+});
+
+describe("axes in a captured region", () => {
+  const size = [400, 300] as const;
+
+  it("keeps an axis near the edge and redraws the arrow and label inside the crop", () => {
+    const d = newDrawing();
+    d.output.crop = "custom";
+    d.view.grid = true;
+    d.axisLabelOffsets = { x: [100, 100] };
+    const region: SceneBounds = [230, 320, 148, 205];
+    const scene = sceneFor(d, [], [...size], region);
+    const axes = scene.paths.filter(path => path.id.startsWith("@axis:"));
+    expect(axes).toHaveLength(1);
+    expect(axes[0].points.map(point => point[0])).toEqual([expect.closeTo(242), expect.closeTo(308)]);
+    expect(axes[0].points.map(point => point[1])).toEqual([150, 150]);
+    expect(axes[0].arrow).toBe(true);
+    const labels = scene.texts.filter(text => text.axisLabel);
+    expect(labels.map(text => text.axisLabel)).toEqual(["x"]);
+    const label = labels[0];
+    const [, width, ascent, descent] = textBounds(label);
+    expect(label.p[0] + width).toBeLessThan(region[1]);
+    expect(label.p[1] + ascent).toBeGreaterThan(region[2]);
+    expect(label.p[1] + descent).toBeLessThan(region[3]);
+    const image = exportSvg(scene, d, [...size], region);
+    expect(image).toContain('viewBox="230 148 90 57"');
+    expect(image).toContain('stroke="#e0e6e2"');
+  });
+
+  it("keeps the spatial axes attached to the origin inside the crop", () => {
+    const d = spatial();
+    const region: SceneBounds = [130, 270, 90, 220];
+    const scene = sceneFor(d, [], [...size], region);
+    for (const axis of ["x", "y", "z"] as const) {
+      const path = scene.paths.find(path => path.id === axisId(axis));
+      expect(path?.points[0]).toEqual([200, 150]);
+      expect(path?.arrow).toBe(true);
+      const [x, y] = path!.points[1];
+      expect(x).toBeGreaterThan(region[0]);
+      expect(x).toBeLessThan(region[1]);
+      expect(y).toBeGreaterThan(region[2]);
+      expect(y).toBeLessThan(region[3]);
+    }
+  });
 });
 
 describe("exact axis occlusion intervals", () => {

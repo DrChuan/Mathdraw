@@ -1,5 +1,6 @@
+import { ToolWindow, type ToolWindowLayout } from "../../src/ToolWindow";
 import { useEffect, useRef, type ReactNode } from "react";
-import { descendants, knowledgeTree, toggleValue, type KnowledgeNode } from "./domain";
+import { descendants, toggleValue, type KnowledgeNode } from "./domain";
 
 const iconPaths = {
   book: <><path d="M12 6c-3-2-6-2-9-1v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Z" /><path d="M12 6v14" /></>,
@@ -44,19 +45,15 @@ export function ActionMenu({ label, children }: { label: string; children: React
   </details>;
 }
 
-export function Modal({ title, onClose, children, wide = false }: {
-  title: string; onClose: () => void; children: ReactNode; wide?: boolean;
+export function Modal({ title, onClose, children, wide = false, layout }: {
+  title: string; onClose: () => void; children: ReactNode; wide?: boolean; layout?: ToolWindowLayout;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-  return <dialog ref={ref} className={wide ? "wide" : ""} onCancel={event => { event.preventDefault(); onClose(); }}>
-    <header className="dialog-header"><strong>{title}</strong><button className="icon-button quiet" onClick={onClose} aria-label="关闭"><Icon name="close" /></button></header>
-    {children}
-  </dialog>;
+  return <ToolWindow title={title} onClose={onClose} layout={layout ?? (wide ? "workspace" : "form")}>
+    <div className="question-tool-window">
+      <header className="dialog-header"><strong>{title}</strong><button className="icon-button quiet" onClick={onClose} aria-label="关闭"><Icon name="close" /></button></header>
+      {children}
+    </div>
+  </ToolWindow>;
 }
 
 export type Ask = (request: { title: string; text?: string; initial?: string; buttons: [string, string][] }) => Promise<string | undefined>;
@@ -65,12 +62,19 @@ export function Check({ value, onChange, children }: { value: boolean; onChange:
   return <label className="check"><input type="checkbox" checked={value} onChange={onChange} />{children}</label>;
 }
 
+export function KnowledgeExpansion({ collapse, expand }: { collapse: () => void; expand: () => void }) {
+  return <div className="row knowledge-expansion">
+    <button type="button" className="quiet small" onClick={collapse}>折叠全部</button>
+    <button type="button" className="quiet small" onClick={expand}>展开全部</button>
+  </div>;
+}
+
 function KnowledgeBranch({ node, selected, toggle, query, expanded, setExpanded }: {
   node: KnowledgeNode; selected: string[]; toggle: (node: KnowledgeNode) => void; query: string;
   expanded: string[]; setExpanded: (path: string) => void;
 }) {
   if (query && !descendants(node).some(path => path.toLowerCase().includes(query))) return null;
-  const open = !!query || expanded.includes(node.path);
+  const open = expanded.includes(node.path);
   return <li>
     <div className="tree-row">
       {node.children && <button className="arrow" aria-label={open ? "收起" : "展开"} aria-expanded={open} onClick={() => setExpanded(node.path)}>{open ? "▾" : "▸"}</button>}
@@ -81,7 +85,8 @@ function KnowledgeBranch({ node, selected, toggle, query, expanded, setExpanded 
   </li>;
 }
 
-export function KnowledgeTree({ selected, change, cascade, query = "", expanded, setExpanded }: {
+export function KnowledgeTree({ nodes, selected, change, cascade, query = "", expanded, setExpanded }: {
+  nodes: KnowledgeNode[];
   selected: string[]; change: (paths: string[]) => void; cascade?: boolean; query?: string;
   expanded: string[]; setExpanded: (value: string[]) => void;
 }) {
@@ -90,7 +95,7 @@ export function KnowledgeTree({ selected, change, cascade, query = "", expanded,
     const paths = descendants(node);
     change(selected.includes(node.path) ? selected.filter(path => !paths.includes(path)) : [...new Set([...selected, ...paths])]);
   }
-  return <ul className="knowledge-tree">{knowledgeTree.map(node => <KnowledgeBranch key={node.path}
+  return <ul className="knowledge-tree">{nodes.map(node => <KnowledgeBranch key={node.path}
     {...{ node, selected, toggle, query: query.trim().toLowerCase(), expanded, setExpanded: path => setExpanded(toggleValue(expanded, path)) }} />)}</ul>;
 }
 

@@ -1,6 +1,6 @@
 # Windows 工具箱打包
 
-在 Windows 双击仓库根目录的「打包数学绘图Windows.cmd」，或在终端运行：
+在 Windows 双击仓库根目录的「打包数学工具箱Windows.cmd」，或在终端运行：
 
 ```powershell
 node scripts/build-toolbox.mjs

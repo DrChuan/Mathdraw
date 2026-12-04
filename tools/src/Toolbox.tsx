@@ -5,6 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import tide from "./assets/toolbox/founder-tide.svg";
 import clover from "./assets/toolbox/founder-clover.svg";
+import quoteList from "../../无厘头荒诞句子精选557条.txt?raw";
 import version from "../package.json";
 import ToolboxUpdate from "./ToolboxUpdate";
 import "./toolbox.css";
@@ -16,63 +17,91 @@ const tools = [
   { id: "papers", name: "PaperManager", label: "套卷管理", icon: ClipboardList, color: "amber" },
 ] as const;
 
+const quotes = Array.from(quoteList.matchAll(/^\d+\. ([^\r\n]+)$/gm), match => match[1]);
+const millisecondsPerMinute = 60_000;
+const maxQuoteInterval = Math.floor(2_147_483_647 / millisecondsPerMinute);
+
 export default function Toolbox() {
   const [error, setError] = useState("");
   const [opening, setOpening] = useState<string>();
   const [updating, setUpdating] = useState(false);
   const [currentVersion, setCurrentVersion] = useState(version.version);
   const [name, setName] = useState("数学工具箱");
-  const [renameOpen, setRenameOpen] = useState(false);
+  const [quoteIndex, setQuoteIndex] = useState(() => Math.floor(Math.random() * quotes.length));
+  const [quoteInterval, setQuoteInterval] = useState(30);
+  const [setting, setSetting] = useState<"name" | "quoteInterval">();
   const [draft, setDraft] = useState("");
-  const [renameError, setRenameError] = useState("");
-  const [savingName, setSavingName] = useState(false);
-  const renameDialog = useRef<HTMLDialogElement>(null);
-  const nameField = useRef<HTMLInputElement>(null);
+  const [settingsError, setSettingsError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const settingsDialog = useRef<HTMLDialogElement>(null);
+  const settingsField = useRef<HTMLInputElement>(null);
+  const editingInterval = setting === "quoteInterval";
+  const quote = quotes[quoteIndex];
 
   useEffect(() => {
     if (!isTauri()) return;
     let active = true;
-    let stop: (() => void) | undefined;
+    const stops: (() => void)[] = [];
     void getVersion().then(value => { if (active) setCurrentVersion(value); }, console.error);
     void invoke<string>("toolbox_get_name").then(value => {
       if (active) setName(value);
     }, error => {
       if (active) setError(`无法读取工具箱名称：${error}`);
     });
-    void listen("toolbox-rename", () => setRenameOpen(true)).then(unlisten => {
-      if (active) stop = unlisten;
-      else unlisten();
-    }).catch(console.error);
-    return () => { active = false; stop?.(); };
+    void invoke<number>("toolbox_get_quote_interval").then(value => {
+      if (active) setQuoteInterval(value);
+    }, error => {
+      if (active) setError(`无法读取句子更换间隔：${error}`);
+    });
+    for (const [event, field] of [["toolbox-rename", "name"], ["toolbox-quote-interval", "quoteInterval"]] as const) {
+      void listen(event, () => setSetting(current => current ?? field)).then(unlisten => {
+        if (active) stops.push(unlisten);
+        else unlisten();
+      }).catch(console.error);
+    }
+    return () => { active = false; stops.forEach(stop => stop()); };
   }, []);
 
   useEffect(() => { document.title = name; }, [name]);
 
   useEffect(() => {
-    const dialog = renameDialog.current;
-    if (!dialog) return;
-    if (!renameOpen) {
-      setDraft(name);
-      if (dialog.open) dialog.close();
-    } else if (!dialog.open) {
-      setRenameError("");
-      dialog.showModal();
-      nameField.current?.select();
-    }
-  }, [renameOpen, name]);
+    if (quotes.length < 2) return;
+    const timer = window.setInterval(() => {
+      const next = Math.floor(Math.random() * (quotes.length - 1));
+      setQuoteIndex(current => next >= current ? next + 1 : next);
+    }, quoteInterval * millisecondsPerMinute);
+    return () => window.clearInterval(timer);
+  }, [quoteInterval]);
 
-  async function saveName() {
-    if (savingName || !draft.trim()) return;
-    setSavingName(true);
-    setRenameError("");
+  useEffect(() => {
+    const dialog = settingsDialog.current;
+    if (!dialog) return;
+    if (!setting) {
+      dialog.close();
+    } else {
+      setDraft(setting === "name" ? name : String(quoteInterval));
+      setSettingsError("");
+      dialog.showModal();
+    }
+  }, [setting, name, quoteInterval]);
+
+  async function saveSetting() {
+    if (saving || !setting || !settingsField.current?.reportValidity() || !draft.trim()) return;
+    setSaving(true);
+    setSettingsError("");
     try {
-      const saved = await invoke<string>("toolbox_set_name", { name: draft });
-      setName(saved);
-      setRenameOpen(false);
+      if (editingInterval) {
+        const minutes = Number(draft);
+        await invoke("toolbox_set_quote_interval", { minutes });
+        setQuoteInterval(minutes);
+      } else {
+        setName(await invoke<string>("toolbox_set_name", { name: draft }));
+      }
+      setSetting(undefined);
     } catch (cause) {
-      setRenameError(String(cause));
+      setSettingsError(String(cause));
     } finally {
-      setSavingName(false);
+      setSaving(false);
     }
   }
   async function launch(tool: string) {
@@ -97,22 +126,27 @@ export default function Toolbox() {
       ))}
     </div>
     {error && <p className="toolbox-status" role="status">{error}</p>}
-    <footer className="toolbox-founders">
-      <img src={tide} alt="回潮" width={30} height={30} draggable={false} />
-      <img src={clover} alt="四叶草" width={30} height={30} draggable={false} />
+    <footer className="toolbox-footer">
+      {quote && <p className="toolbox-quote" title={quote}>{quote}</p>}
+      <div className="toolbox-founders">
+        <img src={tide} alt="回潮" width={30} height={30} draggable={false} />
+        <img src={clover} alt="四叶草" width={30} height={30} draggable={false} />
+      </div>
     </footer>
-    <dialog className="toolbox-rename" ref={renameDialog} aria-labelledby="toolbox-rename-heading"
-      onCancel={event => { event.preventDefault(); if (!savingName) setRenameOpen(false); }}>
-      <form onSubmit={event => { event.preventDefault(); void saveName(); }}>
-        <h2 id="toolbox-rename-heading">修改工具箱名称</h2>
-        <label>工具箱名称
-          <input ref={nameField} value={draft} onChange={event => setDraft(event.target.value)}
-            required disabled={savingName} />
+    <dialog className="toolbox-settings" ref={settingsDialog} aria-labelledby="toolbox-settings-heading"
+      onCancel={event => { event.preventDefault(); if (!saving) setSetting(undefined); }}>
+      <form onSubmit={event => { event.preventDefault(); void saveSetting(); }}>
+        <h2 id="toolbox-settings-heading">{editingInterval ? "设置句子更换间隔" : "修改工具箱名称"}</h2>
+        <label>{editingInterval ? "间隔（分钟）" : "工具箱名称"}
+          <input ref={settingsField} value={draft} onChange={event => setDraft(event.target.value)}
+            type={editingInterval ? "number" : "text"}
+            min={editingInterval ? 1 : undefined} max={editingInterval ? maxQuoteInterval : undefined}
+            step={editingInterval ? 1 : undefined} required disabled={saving} />
         </label>
-        {renameError && <p className="toolbox-status" role="alert">{renameError}</p>}
+        {settingsError && <p className="toolbox-status" role="alert">{settingsError}</p>}
         <div className="toolbox-update-actions">
-          <button type="button" disabled={savingName} onClick={() => setRenameOpen(false)}>取消</button>
-          <button type="submit" className="toolbox-update-primary" disabled={savingName || !draft.trim()}>保存</button>
+          <button type="button" disabled={saving} onClick={() => setSetting(undefined)}>取消</button>
+          <button type="submit" className="toolbox-update-primary" disabled={saving || !draft.trim()}>保存</button>
         </div>
       </form>
     </dialog>

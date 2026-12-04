@@ -46,6 +46,14 @@ describe('recognized full problem text uses consistent LaTeX',()=>{
   const q=parseExtraction(JSON.stringify({mode:'coordinate',points:'A',segments:'',scopes:[{id:'common',label:'公共'}],paragraphs:[{text:raw,regions:['r1']}],items:[{id:'a',role:'definition',text:'点A的坐标',source:'A=(1,2)',quote:'点A',scope:'common',regions:['r1'],enabled:true,necessary:true}],warnings:[]}),{...image,regions:text.regions});
   expect(q.originalText).toBe(text.originalText);expect(q.items[0].source).toBe('A=(1,2)');expect(q.items[0].quote).toBe('点A');
  });
+ it('keeps single line breaks and removes extra blank lines in transcribed text',()=>{
+  const text='解：\n由题可知$x=1$,\n所以$x+1=2$.\n\n(2) 继续推导。\n$$\nx+y=3\n$$\n故结论成立。';
+  const reply={output:{choices:[{message:{content:[{text}]}}]}};
+  const drawing=ocrTextDocument(reply,image,false);
+  const expected=text.replace("\n\n","\n");
+  expect(drawing.originalText).toBe(expected);
+  expect(drawing.editedText).toBe(expected);
+ });
  it('keeps provenance comparisons stable across formatting but still rejects changed values',()=>{
   expect(quoteInText('短轴长为2√3',formatQuestionMath('短轴长为2√3。'))).toBe(true);
   expect(quoteInText('k1,k2,k3',formatQuestionMath('斜率为k1,k2,k3。'))).toBe(true);

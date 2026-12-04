@@ -60,8 +60,19 @@ pub fn drawing_settings(app: &tauri::AppHandle) -> Result<std::path::PathBuf, St
 const DEFAULT_NAME: &str = "数学工具箱";
 
 #[derive(serde::Deserialize, serde::Serialize)]
+#[serde(default)]
 struct LauncherPreferences {
     name: String,
+    quote_interval_minutes: u32,
+}
+
+impl Default for LauncherPreferences {
+    fn default() -> Self {
+        Self {
+            name: DEFAULT_NAME.into(),
+            quote_interval_minutes: 30,
+        }
+    }
 }
 
 fn preferences_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -82,23 +93,30 @@ fn checked_name(input: &str) -> Result<&str, String> {
     Ok(name)
 }
 
-fn read_name(path: &std::path::Path) -> Result<String, String> {
+fn read_preferences(path: &std::path::Path) -> Result<LauncherPreferences, String> {
     match std::fs::read(path) {
-        Ok(bytes) => {
-            let data: LauncherPreferences =
-                serde_json::from_slice(&bytes).map_err(crate::vault::err)?;
-            checked_name(&data.name).map(str::to_owned)
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(crate::vault::err),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(LauncherPreferences::default())
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(DEFAULT_NAME.into()),
         Err(error) => Err(crate::vault::err(error)),
     }
 }
 
+fn read_name(path: &std::path::Path) -> Result<String, String> {
+    checked_name(&read_preferences(path)?.name).map(str::to_owned)
+}
+
+fn save_preferences(path: &std::path::Path, data: &LauncherPreferences) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(data).map_err(crate::vault::err)?;
+    crate::vault::atomic_write(path, &bytes)
+}
+
 fn write_name(path: &std::path::Path, name: &str) -> Result<String, String> {
     let name = checked_name(name)?.to_owned();
-    let data = LauncherPreferences { name };
-    let bytes = serde_json::to_vec_pretty(&data).map_err(crate::vault::err)?;
-    crate::vault::atomic_write(path, &bytes)?;
+    let mut data = read_preferences(path)?;
+    data.name = name;
+    save_preferences(path, &data)?;
     Ok(data.name)
 }
 
@@ -131,9 +149,55 @@ pub fn toolbox_set_name(window: tauri::WebviewWindow, name: String) -> Result<St
     Ok(name)
 }
 
+// The webview timer takes a signed 32-bit delay in milliseconds.
+const MAX_QUOTE_INTERVAL_MINUTES: u32 = (i32::MAX as u32) / 60_000;
+
+#[tauri::command]
+pub fn toolbox_get_quote_interval(window: tauri::WebviewWindow) -> Result<u32, String> {
+    ensure_launcher(&window)?;
+    let data = read_preferences(&preferences_path(window.app_handle())?)?;
+    let minutes = data.quote_interval_minutes;
+    Ok(if (1..=MAX_QUOTE_INTERVAL_MINUTES).contains(&minutes) {
+        minutes
+    } else {
+        LauncherPreferences::default().quote_interval_minutes
+    })
+}
+
+#[tauri::command]
+pub fn toolbox_set_quote_interval(
+    window: tauri::WebviewWindow,
+    minutes: u32,
+) -> Result<(), String> {
+    ensure_launcher(&window)?;
+    if !(1..=MAX_QUOTE_INTERVAL_MINUTES).contains(&minutes) {
+        return Err(format!(
+            "请输入 1 到 {MAX_QUOTE_INTERVAL_MINUTES} 之间的整数分钟。"
+        ));
+    }
+    let path = preferences_path(window.app_handle())?;
+    let mut data = read_preferences(&path)?;
+    data.quote_interval_minutes = minutes;
+    save_preferences(&path, &data)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adds_interval_to_existing_preferences_and_preserves_it_on_rename() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("launcher-preferences.json");
+        std::fs::write(&path, r#"{"name":"川老师的工具箱"}"#).unwrap();
+        let mut data = read_preferences(&path).unwrap();
+        assert_eq!(data.quote_interval_minutes, 30);
+        data.quote_interval_minutes = 5;
+        save_preferences(&path, &data).unwrap();
+        assert_eq!(read_name(&path).unwrap(), "川老师的工具箱");
+        write_name(&path, "数学工具箱").unwrap();
+        assert_eq!(read_preferences(&path).unwrap().quote_interval_minutes, 5);
+    }
 
     #[test]
     fn keeps_each_installation_name_in_its_user_config() {

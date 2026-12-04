@@ -171,6 +171,11 @@ fn merge_libraries(mut current: Library, incoming: Library) -> Library {
         }
     }
     merge_baskets(&mut current.baskets, incoming.baskets);
+    if let Some(paths) = incoming.local_knowledge_paths {
+        let current_paths = current.local_knowledge_paths.get_or_insert_with(Vec::new);
+        current_paths.extend(paths);
+        unique(current_paths);
+    }
     current
         .method_tag_library
         .extend(incoming.method_tag_library);
@@ -302,6 +307,7 @@ mod tests {
         let original_bytes = serde_json::to_vec_pretty(&json!({
             "questions": [{ "id": "legacy", "stem": "题干", "image_path": image,
                 "analysis": "解析 ![图片](image:source.png){width=40%}",
+                "analysis_incomplete": true,
                 "analysis_image_paths": [image], "image_widths": {(marker(image)): 40} }],
             "basket_question_ids": ["legacy"],
             "vmware_profile": {"fixture": "kept"},
@@ -317,6 +323,7 @@ mod tests {
         let snapshot = store.snapshot().unwrap();
         assert_eq!(snapshot.library.baskets[0].question_ids, vec!["legacy"]);
         assert_eq!(snapshot.library.questions[0].image_paths, vec![image]);
+        assert!(snapshot.library.questions[0].analysis_incomplete);
 
         let archive = scratch.path().join("backup.zip");
         write_backup(&store.root, snapshot.library.clone(), &archive).unwrap();
@@ -330,6 +337,7 @@ mod tests {
             .unwrap();
         assert!(second.commit(&snapshot.revision, changed, Default::default()).is_err());
         assert_eq!(second.snapshot().unwrap().library.questions.len(), 2);
+        assert!(!second.snapshot().unwrap().library.questions[1].analysis_incomplete);
         let merged = restore(&store, &archive, true).unwrap();
         assert_eq!(merged.library.questions.len(), 2);
         let replaced = restore(&store, &archive, false).unwrap();
@@ -337,6 +345,7 @@ mod tests {
         assert_eq!(replaced.library.questions.len(), 1);
         assert_eq!(replaced.library.vmware_profile["fixture"], "kept");
         assert_eq!(replaced.library.extra["extension_field"], true);
+        assert!(q.analysis_incomplete);
         let analysis_path = &q.analysis_image_paths[0];
         assert!(q
             .analysis

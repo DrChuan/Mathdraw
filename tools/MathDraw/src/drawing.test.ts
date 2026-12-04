@@ -237,6 +237,32 @@ describe("workplanes, projection and constructions", () => {
   });
 });
 describe("curves", () => {
+  it.each([72, 180])("samples absolute-value vertices at resolution %i", (resolution) => {
+    const cases = [
+      { source: String.raw`y=\left|x-\frac{2}{3}\right|`, vertices: [[2 / 3, 0]] },
+      { source: "y=abs(x-2/3)+abs(x+1/7)", vertices: [[-1 / 7, 17 / 21], [2 / 3, 17 / 21]] },
+      { source: "u=1-abs(3*v-2)", vertices: [[1, 2 / 3]] },
+    ];
+    for (const { source, vertices } of cases) {
+      const { paths } = sampleCurve(curve(source), [-4.9, 5.2, -8, 8], resolution);
+      expect(paths).toHaveLength(1);
+      for (const [x, y] of vertices) {
+        expect(paths[0].some(([px, py]) => Math.hypot(px - x, py - y) < 1e-12)).toBe(true);
+      }
+    }
+  });
+  it.each([72, 180])("detects oscillations and narrow peaks at resolution %i", (resolution) => {
+    const oscillation = curve(`y=sin(2*pi*${resolution}*x)`);
+    const peak = curve(`y=exp(-((x-1/${4 * resolution})/(1/${10 * resolution}))^2)`);
+    const range: DrawingCurve["range"] = [0, 1, -1.1, 1.1];
+    const wave = sampleCurve(oscillation, range, resolution).paths;
+    expect(wave).toHaveLength(1);
+    expect(wave[0].some(([, y]) => y > 0.99)).toBe(true);
+    expect(wave[0].some(([, y]) => y < -0.99)).toBe(true);
+    const pulse = sampleCurve(peak, range, resolution).paths;
+    expect(pulse).toHaveLength(1);
+    expect(pulse[0].some(([, y]) => y > 0.99)).toBe(true);
+  });
   it("joins a circle into one closed contour, without cell seams", () => {
     for (const range of [
       [-8.49, 8.49, -7.17, 7.17],

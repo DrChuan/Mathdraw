@@ -2,18 +2,17 @@ import { Fragment, useEffect, useRef, useState, type ClipboardEvent, type Dispat
 import { invoke } from "@tauri-apps/api/core";
 import catalog from "./latex-catalog.json";
 import {
-  applyImageWidths, choice, codeWidth, errorText, imageCode, imagePattern, keyForImage, knowledgeTree, chapterNodes,
+  applyImageWidths, choice, errorText, imageCode, imageIdentifier, displayImageWidth, storedImageWidth, basename, imagePattern, keyForImage,
   loadImage, marker, matchImage, options, questionTypes, bookQuestionTypes, raster, toggleValue, uid,
-  type Book, type Field, type ImageContext, type ImageFiles, type Question, type Target,
+  descendants, type Book, type KnowledgeNode, type Field, type ImageContext, type ImageFiles, type Question, type Target,
 } from "./domain";
 import { Analysis, MathText, normalizeText, QuestionContent, QuestionImage } from "./math";
-import { ActionMenu, Check, Icon, KnowledgeTree, Modal, Stars } from "./ui";
+import { ActionMenu, Check, Icon, KnowledgeExpansion, KnowledgeTree, Modal, Stars } from "./ui";
 import { Drawing } from "./drawing";
 import { type OutlineEntry } from "./books";
 
 const fields: Record<Field, string> = { stem: "题目", answer: "答案", analysis: "解析", note: "备注" };
 const placeholder: Record<Field, string> = { stem: "行内公式用 $...$，向量用 \\v{a_1} 或 \\v{AB}，填空横线用 @", answer: "答案支持 LaTeX", analysis: "在光标处粘贴或拖入图片", note: "备注" };
-export const initialExpanded = [...knowledgeTree, ...chapterNodes].map(node => node.path);
 
 export interface Draft {
   q: Question;
@@ -27,11 +26,11 @@ export interface Draft {
 export function makeDraft(q: Question, keys: Record<string, string>, existing: boolean): Draft {
   q = structuredClone(q);
   q.analysis = q.analysis.replace(imagePattern(), (...parts) => {
-    const code = parts.slice(0, 5);
+    const code = parts.slice(0, 6);
     const path = matchImage(code, q.analysis_image_paths, keys);
-    return path ? imageCode(keys[path], codeWidth(code) ?? q.image_widths[marker(keys[path])]) : code[0];
+    return path ? imageCode(imageIdentifier(path, keys), (code[5] ?? code[2] ?? code[4]) === "auto" ? "auto" : displayImageWidth(code, path, keys, q.image_widths)) : code[0];
   });
-  const questionCodes = q.image_paths.map(path => imageCode(keys[path], q.image_widths[marker(keys[path])])).join("\n");
+  const questionCodes = q.image_paths.map(path => imageCode(imageIdentifier(path, keys), storedImageWidth(path, keys, q.image_widths))).join("\n");
   return { q, baseline: JSON.stringify([q, questionCodes]), existing, keys: {}, files: {}, questionCodes };
 }
 
@@ -39,7 +38,9 @@ export const dirty = (draft: Draft) => draft.baseline !== JSON.stringify([draft.
 
 export function finalQuestion(draft: Draft, keys: Record<string, string>) {
   const q = { ...draft.q };
-  q.image_widths = applyImageWidths(q.analysis, q.analysis_image_paths, { ...keys, ...draft.keys }, q.image_widths);
+  const allKeys = { ...keys, ...draft.keys };
+  q.image_widths = applyImageWidths(draft.questionCodes, q.image_paths, allKeys, q.image_widths);
+  q.image_widths = applyImageWidths(q.analysis, q.analysis_image_paths, allKeys, q.image_widths);
   q.image_path = q.image_paths[0] ?? "";
   q.source = q.source.trim();
   for (const field of Object.keys(fields) as Field[]) q[field] = normalizeText(q[field]);
@@ -48,11 +49,12 @@ export function finalQuestion(draft: Draft, keys: Record<string, string>) {
 }
 
 type Attachment = { path: string; key: string; data: string };
-async function prepare(sources: (File | string)[], id: string): Promise<Attachment[]> {
+async function prepare(sources: (File | string)[], id: string, imageCommand?: ImageContext["imageCommand"]): Promise<Attachment[]> {
   return Promise.all(sources.map(async source => {
     const data = typeof source === "string" && source.startsWith("data:image/png;base64,") ? source : raster(await loadImage(source));
-    const path = `images/${id.replace(/[^A-Za-z0-9_-]/g, "")}-${uid()}.png`;
-    return { path, data, key: await keyForImage(path) };
+    const paper = imageCommand === "read_paper_image";
+    const path = paper ? `images/paper-${uid().slice(0, 24)}.png` : `images/${id.replace(/[^A-Za-z0-9_-]/g, "")}-${uid()}.png`;
+    return { path, data, key: paper ? basename(path) : await keyForImage(path) };
   }));
 }
 function newAssets(rows: Attachment[]) {
@@ -84,23 +86,26 @@ export function MethodTags({ library, selected, change, manage }: { library: str
   </>;
 }
 
-export function Editor({ draft, update, keys, methods, manage, report, recognize, book, outline }: {
+export function Editor({ draft, update, keys, methods, knowledge = [], editKnowledge, manage, report, recognize, book, outline, imageCommand }: {
   draft: Draft; update: Dispatch<SetStateAction<Draft | null>>; keys: Record<string, string>; methods: string[];
-  manage: MethodAction; report: (error: unknown) => void; recognize: () => void;
-  book?: Book; outline: OutlineEntry[];
+  knowledge?: KnowledgeNode[]; editKnowledge?: () => void; manage?: MethodAction; report: (error: unknown) => void; recognize?: () => void;
+  book?: Book; outline?: OutlineEntry[]; imageCommand?: ImageContext["imageCommand"];
 }) {
   const q = draft.q;
   const proof = q.question_type === "定理证明";
   const label = (field: Field) => proof && field === "analysis" ? "证明" : proof && field === "stem" ? "定理陈述" : fields[field];
-  const context = { keys: { ...keys, ...draft.keys }, files: draft.files };
+  const context = { keys: { ...keys, ...draft.keys }, files: draft.files, imageCommand };
   const [showPreview, setShowPreview] = useState(true);
-  const [tags, setTags] = useState(false);
-  const [expanded, setExpanded] = useState(initialExpanded);
+  const [tags, setTags] = useState(true);
+  const [knowledgeQuery, setKnowledgeQuery] = useState("");
+  const [expanded, setExpanded] = useState(() => knowledge.flatMap(node => [node, ...node.children ?? []]).map(node => node.path));
   const [full, setFull] = useState<Field | null>(null);
   const [draw, setDraw] = useState(false);
   const [gallerySelected, selectGallery] = useState({ question: "", analysis: "" });
   const refs = useRef<Partial<Record<Target, HTMLTextAreaElement | HTMLInputElement | null>>>({});
   const input = useRef<HTMLInputElement>(null);
+  const replacementInput = useRef<HTMLInputElement>(null);
+  const analysisReplacementInput = useRef<HTMLInputElement>(null);
   const set = (fields: Partial<Question>) => update(current => current && ({ ...current, q: { ...current.q, ...fields } }));
 
   const focus = (field: Target, offset: number) => {
@@ -133,7 +138,7 @@ export function Editor({ draft, update, keys, methods, manage, report, recognize
   }
 
   async function add(sources: (File | string)[], analysis = false, start?: number, end?: number) {
-    try { attach(await prepare(sources, q.id), analysis, start, end); } catch (e) { report(e); }
+    try { attach(await prepare(sources, q.id, context.imageCommand), analysis, start, end); } catch (e) { report(e); }
   }
   async function paste(analysis: boolean) {
     const element = refs.current.analysis;
@@ -150,9 +155,34 @@ export function Editor({ draft, update, keys, methods, manage, report, recognize
     void add(files, analysis, element?.selectionStart ?? undefined, element?.selectionEnd ?? undefined);
   }
 
+  function pasteInline(event: ClipboardEvent | DragEvent, target: "stem" | `option_${number}`) {
+    const sources = sourceFiles(event);
+    if (!sources.length) return;
+    event.preventDefault();
+    const input = refs.current[target];
+    const start = input?.selectionStart;
+    const end = input?.selectionEnd;
+    void prepare(sources, q.id, imageCommand).then(rows => {
+      const assets = newAssets(rows);
+      const insert = (text: string) => {
+        const offset = start ?? text.length;
+        return text.slice(0, offset) + rows.map(row => imageCode(row.key)).join(" ") + text.slice(end ?? offset);
+      };
+      update(current => {
+        if (!current || current.q.id !== q.id) return current;
+        const next = { ...current.q, image_paths: [...current.q.image_paths, ...rows.map(row => row.path)] };
+        if (target === "stem") next.stem = insert(next.stem);
+        else next.options = next.options.map((value, index) => target === `option_${index}` ? insert(value) : value);
+        return { ...current, q: next, keys: { ...current.keys, ...assets.keys }, files: { ...current.files, ...assets.files },
+          questionCodes: [current.questionCodes, ...rows.map(row => imageCode(row.key))].filter(Boolean).join("\n") };
+      });
+    }).catch(report);
+  }
+
   function gallery(analysis: boolean) {
     const paths = analysis ? q.analysis_image_paths : q.image_paths;
     const field = analysis ? "analysis" : "question";
+    const replacement = analysis ? analysisReplacementInput : replacementInput;
     const selected = paths.includes(gallerySelected[field]) ? gallerySelected[field] : paths.at(-1);
     function remove() {
       if (!selected) return;
@@ -162,23 +192,60 @@ export function Editor({ draft, update, keys, methods, manage, report, recognize
         const field = analysis ? "analysis_image_paths" : "image_paths";
         const oldPaths = next[field];
         next[field] = oldPaths.filter(path => path !== selected);
-        delete next.image_widths[marker(context.keys[selected!])];
+        delete next.image_widths[marker(imageIdentifier(selected, context.keys))];
+        delete next.image_widths[marker(basename(selected))];
         const removeCodes = (source: string) => source.replace(imagePattern(), (...parts) =>
-          matchImage(parts.slice(0, 5), oldPaths, context.keys) === selected ? "" : parts[0]);
+          matchImage(parts.slice(0, 6), oldPaths, context.keys) === selected ? "" : parts[0]);
         if (analysis) next.analysis = removeCodes(next.analysis);
+        else {
+          next.stem = removeCodes(next.stem);
+          next.options = next.options.map(removeCodes);
+        }
         const files = { ...current.files };
         delete files[selected!];
         return { ...current, q: next, files, questionCodes: analysis ? current.questionCodes : removeCodes(current.questionCodes).trim() };
       });
     }
+    async function replace(file: File) {
+      if (!selected) return;
+      try {
+        const [row] = await prepare([file], q.id, imageCommand);
+        const assets = newAssets([row]);
+        update(current => {
+          if (!current || current.q.id !== q.id || !current.q[analysis ? "analysis_image_paths" : "image_paths"].includes(selected)) return current;
+          const replaceCode = (text: string) => text.replace(imagePattern(), (...parts) => {
+            const code = parts.slice(0, 6);
+            if (matchImage(code, [selected], context.keys) !== selected) return code[0];
+            return code[0].replace(/(image:)[A-Za-z0-9_.-]+/, `$1${row.key}`);
+          });
+          const next = { ...current.q, image_widths: { ...current.q.image_widths } };
+          const field = analysis ? "analysis_image_paths" : "image_paths";
+          next[field] = next[field].map(path => path === selected ? row.path : path);
+          const width = storedImageWidth(selected, context.keys, next.image_widths);
+          delete next.image_widths[marker(imageIdentifier(selected, context.keys))];
+          delete next.image_widths[marker(basename(selected))];
+          if (width !== undefined) next.image_widths[marker(row.key)] = width;
+          if (analysis) next.analysis = replaceCode(next.analysis);
+          else {
+            next.stem = replaceCode(next.stem);
+            next.options = next.options.map(replaceCode);
+          }
+          const files = { ...current.files, ...assets.files };
+          delete files[selected];
+          return { ...current, q: next, files, keys: { ...current.keys, ...assets.keys },
+            questionCodes: analysis ? current.questionCodes : replaceCode(current.questionCodes) };
+        });
+        selectGallery(old => ({ ...old, [field]: row.path }));
+      } catch (error) { report(error); }
+    }
     function insert() {
       if (!selected) return;
       const remove = (text: string) => text.replace(imagePattern(), (...parts) =>
-        matchImage(parts.slice(0, 5), paths, context.keys) === selected ? "" : parts[0]);
+        matchImage(parts.slice(0, 6), paths, context.keys) === selected ? "" : parts[0]);
       const pos = refs.current.analysis?.selectionStart ?? q.analysis.length;
       const index = remove(q.analysis.slice(0, pos)).length;
       const clean = remove(q.analysis);
-      const code = "\n" + imageCode(context.keys[selected], q.image_widths[marker(context.keys[selected])] ?? 68) + "\n";
+      const code = "\n" + imageCode(imageIdentifier(selected, context.keys), storedImageWidth(selected, context.keys, q.image_widths) ?? 68) + "\n";
       set({ analysis: clean.slice(0, index) + code + clean.slice(index) });
       requestAnimationFrame(() => focus("analysis", index + code.length));
     }
@@ -197,8 +264,17 @@ export function Editor({ draft, update, keys, methods, manage, report, recognize
           }} />
           <button onClick={() => setDraw(true)}>软件内画图</button>
         </>}
-        {selected && <button onClick={remove}>{analysis ? "移除选中解析图片" : "移除配图"}</button>}
+        {selected && <>
+          <button onClick={() => replacement.current?.click()}>替换选中图片</button>
+          <input hidden type="file" accept="image/*,.tif,.tiff" ref={replacement} onChange={event => {
+            const file = event.target.files?.[0];
+            if (file) void replace(file);
+            event.target.value = "";
+          }} />
+          <button onClick={remove}>{analysis ? "移除选中解析图片" : "移除配图"}</button>
+        </>}
       </div>
+      {!!paths.length && <p className="muted">图片代码中的 <code>{"{width=50%}"}</code> 表示缩放到原图的 50%。</p>}
       {!analysis && !!paths.length && <textarea rows={3} aria-label="题图图片代码" value={draft.questionCodes}
         onChange={e => {
           const value = e.target.value;
@@ -211,11 +287,11 @@ export function Editor({ draft, update, keys, methods, manage, report, recognize
   const preview = { ...q, image_widths: applyImageWidths(q.analysis, q.analysis_image_paths, context.keys, q.image_widths) };
   const jumpTo = (section: string) => {
     if (section === "tags") setTags(true);
-    document.getElementById(`edit-${section}`)?.scrollIntoView({ block: "start" });
+    refs.current.stem?.ownerDocument.getElementById(`edit-${section}`)?.scrollIntoView({ block: "start" });
   };
   return <div className={showPreview ? "edit-grid" : "edit-grid no-preview"}>
     <nav className="editor-nav" aria-label="编辑分区">
-      {["stem", "images", "answer", "analysis", "note", "tags"].map(section => <button key={section} className="quiet small" onClick={() => jumpTo(section)}>
+      {["stem", "images", "answer", "analysis", "note", ...(manage ? ["tags"] : [])].map(section => <button key={section} className="quiet small" onClick={() => jumpTo(section)}>
         {section === "tags" ? "标签" : section === "images" ? "配图" : label(section as Field)}
       </button>)}
       <span className="spacer" />
@@ -225,46 +301,56 @@ export function Editor({ draft, update, keys, methods, manage, report, recognize
       <section className="panel edit-meta">
         <label>题型<select value={q.question_type} onChange={e => set({ question_type: e.target.value })}>
           {(book ? bookQuestionTypes : questionTypes).map(type => <option key={type}>{type}</option>)}</select></label>
-        <div><div className="muted">难度</div><Stars value={q.difficulty} onChange={difficulty => set({ difficulty })} /></div>
+        {!imageCommand && <><div><div className="muted">难度</div><Stars value={q.difficulty} onChange={difficulty => set({ difficulty })} /></div>
         <label>来源<input value={q.source} placeholder="可留空，例如 2025 年高考全国卷" onChange={e => set({ source: e.target.value })} /></label>
         <div className="muted">创建日期 <b>{q.created_at}</b></div>
         {book && <label className="editor-directory">所属目录 · {book.title}
           <select value={q.chapter_id ?? ""} onChange={e => set({ chapter_id: e.target.value || undefined })}>
             <option value="">未归入目录</option>
-            {outline.map(({ chapter, depth }) => <option key={chapter.id} value={chapter.id}>
+            {outline?.map(({ chapter, depth }) => <option key={chapter.id} value={chapter.id}>
               {"　".repeat(depth)}{chapter.title}
             </option>)}
           </select>
-        </label>}
+        </label>}</>}
       </section>
       {(Object.keys(fields) as Field[]).map(field => <Fragment key={field}>
         <section id={`edit-${field}`} className="panel">
         <div className="section-heading"><h3>{label(field)}</h3><span className="spacer" />
-          {field === "stem" && <button className="quiet small" onClick={recognize}><Icon name="scan" /> 识别图片</button>}
+          {field === "stem" && recognize && <button className="quiet small" onClick={recognize}><Icon name="scan" /> 识别图片</button>}
+          {field === "analysis" && <Check value={!!q.analysis_incomplete}
+            onChange={() => set({ analysis_incomplete: q.analysis_incomplete ? undefined : true })}>{label(field)}未写完</Check>}
           <button className="quiet small" onClick={() => setFull(field)}>完整编辑</button></div>
         <textarea ref={element => { refs.current[field] = element; }} aria-label={label(field)} rows={field === "stem" ? 6 : 4}
           placeholder={placeholder[field]} value={q[field]} onChange={e => set({ [field]: e.target.value })}
-          onPaste={field === "analysis" ? e => handleImage(e, true) : undefined}
-          onDragOver={field === "analysis" ? e => e.preventDefault() : undefined}
-          onDrop={field === "analysis" ? e => handleImage(e, true) : undefined} />
+          onPaste={field === "analysis" ? e => handleImage(e, true) : field === "stem" ? e => pasteInline(e, field) : undefined}
+          onDragOver={field === "analysis" || field === "stem" ? e => e.preventDefault() : undefined}
+          onDrop={field === "analysis" ? e => handleImage(e, true) : field === "stem" ? e => pasteInline(e, field) : undefined} />
         {field === "analysis" && gallery(true)}
         {field === "stem" && choice(q.question_type) && <div className="edit-options">
           {q.options.map((text, i) => <label key={i}>{options[i]}
-            <input ref={element => { refs.current[`option_${i}`] = element; }} value={text} onChange={e =>
+            <input ref={element => { refs.current[`option_${i}`] = element; }} value={text} onPaste={e => pasteInline(e, `option_${i}`)} onChange={e =>
               set({ options: q.options.map((value, j) => i === j ? e.target.value : value) })} />
           </label>)}
         </div>}
         </section>
         {field === "stem" && <section id="edit-images" className="panel"><div className="section-heading"><h3>题目配图</h3></div>{gallery(false)}</section>}
       </Fragment>)}
-      <section id="edit-tags" className="panel"><div className="section-heading"><h3>标签</h3><span className="spacer" />
+      {manage && <section id="edit-tags" className="panel"><div className="section-heading"><h3>标签</h3><span className="spacer" />
         <button className="quiet small" aria-expanded={tags} onClick={() => setTags(!tags)}>{tags ? "收起" : "展开"}</button></div>
         {tags && <div className="edit-tags">
-          <div><h4>知识点标签</h4><KnowledgeTree selected={q.knowledge_tags} change={knowledge_tags => set({ knowledge_tags })}
-            expanded={expanded} setExpanded={setExpanded} /></div>
+          <div><div className="row"><h4>知识点标签</h4><span className="spacer" />
+            {editKnowledge && <button className="quiet small" onClick={editKnowledge}>编辑知识点</button>}</div>
+            <KnowledgeExpansion collapse={() => setExpanded([])} expand={() => setExpanded(knowledge.flatMap(descendants))} />
+            <input type="search" aria-label="搜索知识点" placeholder="查找知识点" value={knowledgeQuery}
+              onChange={e => {
+                setKnowledgeQuery(e.target.value);
+                if (e.target.value.trim()) setExpanded(knowledge.flatMap(descendants));
+              }} />
+            <KnowledgeTree nodes={knowledge} selected={q.knowledge_tags} change={knowledge_tags => set({ knowledge_tags })}
+              query={knowledgeQuery} expanded={expanded} setExpanded={setExpanded} /></div>
           <div><h4>方法 / 思想标签</h4><MethodTags library={methods} selected={q.method_tags} change={method_tags => set({ method_tags })} manage={manage} /></div>
         </div>}
-      </section>
+      </section>}
     </main>
     {showPreview && <aside className="preview-pane scroll">
       <div className="section-heading"><h2>预览</h2><span className="spacer" /><p className="muted">⌘ / Ctrl + 点击定位原文</p></div>
@@ -289,7 +375,7 @@ function FullEditor({ field, q, context, save, close, report }: {
   const [query, setQuery] = useState("");
   const editor = useRef<HTMLTextAreaElement>(null);
   const assets = newAssets(added);
-  const localContext = { keys: { ...context.keys, ...assets.keys }, files: { ...context.files, ...assets.files } };
+  const localContext = { ...context, keys: { ...context.keys, ...assets.keys }, files: { ...context.files, ...assets.files } };
   function select(start: number, end = start) {
     requestAnimationFrame(() => { editor.current?.focus(); editor.current?.setSelectionRange(start, end); });
   }
@@ -318,7 +404,7 @@ function FullEditor({ field, q, context, save, close, report }: {
     const start = editor.current?.selectionStart ?? text.length;
     const end = editor.current?.selectionEnd ?? start;
     try {
-      const rows = await prepare(sources, q.id);
+      const rows = await prepare(sources, q.id, context.imageCommand);
       const insertion = "\n" + rows.map(row => imageCode(row.key, 68)).join("\n") + "\n";
       setAdded(old => [...old, ...rows]);
       setText(old => old.slice(0, start) + insertion + old.slice(end));
@@ -332,7 +418,7 @@ function FullEditor({ field, q, context, save, close, report }: {
         <button onClick={() => setReference(true)}>LaTeX 参考</button></div>
       <div className="full-edit-grid">
         <textarea aria-label={fields[field]} ref={editor} value={text} onChange={e => setText(e.target.value)}
-          onPaste={e => void attach(e)} onDragOver={field === "analysis" ? e => e.preventDefault() : undefined} onDrop={e => void attach(e)} />
+          onPaste={e => void attach(e)} onDragOver={field === "analysis" || field === "stem" ? e => e.preventDefault() : undefined} onDrop={e => void attach(e)} />
         <div className="question-text scroll">{field === "analysis" ?
           <Analysis q={{ ...q, analysis: text, analysis_image_paths: [...q.analysis_image_paths, ...added.map(row => row.path)] }}
             context={localContext} onJump={select} /> : <MathText text={text} onJump={select} />}</div>

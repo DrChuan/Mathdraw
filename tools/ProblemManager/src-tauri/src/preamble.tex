@@ -9,6 +9,20 @@
 \usepackage{xcolor}
 \usepackage{calc}
 \usepackage{graphicx}
+\newsavebox{\PMImageBox}
+\newcommand{\PMScaledImage}[3]{%
+  \begingroup
+  \sbox{\PMImageBox}{\includegraphics[scale=#2]{#1}}%
+  \ifdim\ht\PMImageBox>#3\relax
+    \sbox{\PMImageBox}{\resizebox{!}{#3}{\usebox{\PMImageBox}}}%
+  \fi
+  \ifdim\wd\PMImageBox>\linewidth
+    \resizebox{\linewidth}{!}{\usebox{\PMImageBox}}%
+  \else
+    \usebox{\PMImageBox}%
+  \fi
+  \endgroup
+}
 \usepackage{needspace}
 \usepackage[hidelinks]{hyperref}
 \usepackage{bookmark}

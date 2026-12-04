@@ -14,5 +14,22 @@
         }
       }
     ]
+  },
+  "request_id": "5095cb8d-e4ba-9c27-a012-bcac369f70bf",
+  "usage": {
+    "image_tokens": 248,
+    "input_tokens": 1671,
+    "input_tokens_details": {
+      "image_tokens": 248,
+      "text_tokens": 1423
+    },
+    "output_tokens": 816,
+    "output_tokens_details": {
+      "text_tokens": 816
+    },
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "total_tokens": 2487
   }
 }

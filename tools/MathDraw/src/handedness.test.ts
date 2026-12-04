@@ -1,6 +1,6 @@
 import { describe,it,expect } from "vitest";
 import { newDrawing, type Vec3 } from "./types";
-import { add,mul,dot,cross,unit,rotate,project,viewRay,unprojectOnPlane,coordinateAxis,
+import { add,mul,dot,cross,unit,rotate,project,viewRay,unprojectOnPlane,unprojectForConstraint,coordinateAxis,
   frameFromDirections,planeFromPoints,validateDrawing,resolveGeometry,pointObject } from "./geometry";
 import { sceneFor } from "./scene";
 import { screenPoint,hitTest,toolHits,initialTool } from "./interaction";
@@ -12,6 +12,13 @@ const basis:Vec3[]=[[1,0,0],[0,1,0],[0,0,1]];
 const spatial=()=>{const d=newDrawing();d.dimension="3d";d.view.mode="space";return d;};
 
 describe("right-handed space projection",()=>{
+  it("maps a spatial constraint drag to the pointer when the workplane is edge-on",()=>{
+    const d=spatial();
+    d.view.pitch=-Math.atan(1/Math.SQRT2)*180/Math.PI;
+    const target:[number,number]=[2,-1],point:Vec3=[1,2,3];
+    expect(()=>unprojectOnPlane(target,point,d)).toThrow();
+    close(project(unprojectForConstraint(target,point,d),d),target);
+  });
   it("shows default x down-left, y down-right and z up",()=>{
     const d=spatial(),[x,y,z]=basis.map(p=>project(p,d));
     expect(x[0]).toBeLessThan(0);expect(x[1]).toBeGreaterThan(0);

@@ -198,28 +198,57 @@ export function equation(source: string, parameters: string[] = []) {
   };
 }
 
+type Affine = [number, number, number];
+const affineConstant = (v: Affine) => v[0] === 0 && v[1] === 0;
+const scaleAffine = (v: Affine, k: number): Affine => v.map(x => x * k) as Affine;
+function affine(ast: Ast): Affine | null {
+  if (ast.type === "number") return [0, 0, ast.value];
+  if (ast.type === "variable") return ["x", "u"].includes(ast.name) ? [1, 0, 0] : [0, 1, 0];
+  if (ast.type === "unary") {
+    const v = affine(ast.value); return v && scaleAffine(v, ast.sign);
+  }
+  if (ast.type === "call") return ast.args.every(a => { const v = affine(a); return v && affineConstant(v); })
+    ? [0, 0, evaluate(ast)] : null;
+  const a = affine(ast.left), b = affine(ast.right);
+  if (!a || !b) return null;
+  if (ast.op === "+" || ast.op === "-") return a.map((v, i) => v + (ast.op === "+" ? 1 : -1) * b[i]) as Affine;
+  if (ast.op === "*") return affineConstant(a) ? scaleAffine(b, a[2]) : affineConstant(b) ? scaleAffine(a, b[2]) : null;
+  if (ast.op === "/") return affineConstant(b) && b[2] !== 0 ? scaleAffine(a, 1 / b[2]) : null;
+  if (affineConstant(b) && b[2] === 1) return a;
+  if (affineConstant(b) && b[2] === 0) return [0, 0, 1];
+  return affineConstant(a) && affineConstant(b) ? [0, 0, a[2] ** b[2]] : null;
+}
+
+/** Zeros of affine absolute-value arguments are potential corners of an explicit graph. */
+export function absoluteValueBreakpoints(ast: Ast, axis: "x" | "y"): number[] {
+  const points: number[] = [];
+  const visit = (node: Ast) => {
+    switch (node.type) {
+      case "call":
+        if (node.name === "abs") {
+          const coefficients = affine(node.args[0]);
+          if (coefficients?.every(Number.isFinite)) {
+            const slope = coefficients[axis === "x" ? 0 : 1];
+            if (slope !== 0) points.push(-coefficients[2] / slope);
+          }
+        }
+        node.args.forEach(visit);
+        break;
+      case "binary":
+        visit(node.left);
+        visit(node.right);
+        break;
+      case "unary":
+        visit(node.value);
+        break;
+    }
+  };
+  visit(ast);
+  return points;
+}
+
 /** Recognize an affine equation symbolically, without mistaking a zoomed curve for a line. */
 export function isLineEquation(source: string): boolean {
-  type Affine = [number, number, number];
-  const constant = (v: Affine) => v[0] === 0 && v[1] === 0;
-  const scale = (v: Affine, k: number): Affine => v.map(x => x * k) as Affine;
-  const affine = (ast: Ast): Affine | null => {
-    if (ast.type === "number") return [0, 0, ast.value];
-    if (ast.type === "variable") return ["x", "u"].includes(ast.name) ? [1, 0, 0] : [0, 1, 0];
-    if (ast.type === "unary") {
-      const v = affine(ast.value); return v && scale(v, ast.sign);
-    }
-    if (ast.type === "call") return ast.args.every(a => { const v = affine(a); return v && constant(v); })
-      ? [0, 0, evaluate(ast)] : null;
-    const a = affine(ast.left), b = affine(ast.right);
-    if (!a || !b) return null;
-    if (ast.op === "+" || ast.op === "-") return a.map((v, i) => v + (ast.op === "+" ? 1 : -1) * b[i]) as Affine;
-    if (ast.op === "*") return constant(a) ? scale(b, a[2]) : constant(b) ? scale(a, b[2]) : null;
-    if (ast.op === "/") return constant(b) && b[2] !== 0 ? scale(a, 1 / b[2]) : null;
-    if (constant(b) && b[2] === 1) return a;
-    if (constant(b) && b[2] === 0) return [0, 0, 1];
-    return constant(a) && constant(b) ? [0, 0, a[2] ** b[2]] : null;
-  };
   try {
     const parsed = equation(source), a = affine(parsed.ast);
     if (!a) return false;

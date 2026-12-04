@@ -129,3 +129,16 @@ describe('numeric parameter slider availability',()=>{
   const {problem}=setup(['a=0'],['a^2=0'],[['a','value',-5,5]]),b=solve(problem).branches[0];expect(b.adjustableValues).toEqual([]);
  });
 });
+
+it('drags a planar point while keeping both ends of a chosen reference line fixed',()=>{
+ const points=['A','B','C'],problem:ConstraintProblem={mode:'plane',points,segments:[['A','B']],conditions:['AB=3','AC=4'].map(s=>parseCondition(s,points))};
+ const initial=solve(problem),framed=solveConstraints({id:2,problem,previous:initial,reference:{branch:0,points:['A','B']}});
+ const before=framed.branches[0],a=before.positions.A,c=before.positions.C;
+ const target:[number,number,number]=[a[0]-(c[1]-a[1]),a[1]+(c[0]-a[0]),0];
+ const result=solveConstraints({id:3,problem,previous:framed,move:{branch:0,point:'C',target}}),after=result.branches[0];
+ expect(after.dof).toBe(before.dof);
+ expect(after.explicitReference).toBe(true);
+ for(const name of ['A','B'])expect(after.positions[name]).toEqual(before.positions[name]);
+ expect(Math.hypot(after.positions.C[0]-target[0],after.positions.C[1]-target[1])).toBeLessThan(1e-5);
+ expect(()=>solveConstraints({id:4,problem,previous:result,move:{branch:0,point:'B',target}})).toThrow(/固定参照/);
+});

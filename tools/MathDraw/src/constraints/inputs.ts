@@ -19,7 +19,9 @@ export function coordinateInputPoints(problem:ConstraintProblem){
 }
 export function coordinateDriverChoices(problem:ConstraintProblem,branch:SolutionBranch){
  const inputs=new Set(coordinateInputPoints(problem));
- return problem.points.filter(n=>inputs.has(n)||(branch.motionDof??branch.dof)>0&&!branch.reference.includes(n));
+ return problem.points.filter(n=>branch.reference.includes(n)
+   ?inputs.has(n)&&!branch.explicitReference
+   :inputs.has(n)||(branch.motionDof??branch.dof)>0);
 }
 export function setPlanarPointInput(context:PlanarContext,id:string){
  const o=context.document.objects.find(o=>o.id===id);if(o?.kind!=='point')throw Error('请选择点');

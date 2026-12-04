@@ -1,11 +1,13 @@
-import { useEffect, useState, type ClipboardEvent } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { basename, imagePattern, matchImage, loadImage, raster, uid, type ImageFiles, choice, errorText, options, questionTypes, type ImageContext, type Question } from "../../ProblemManager/src/domain";
-import { normalizeText, QuestionContent, QuestionImage } from "../../ProblemManager/src/math";
+import { uid, errorText, type ImageContext, type Question } from "../../ProblemManager/src/domain";
+import { QuestionContent } from "../../ProblemManager/src/math";
+import { Editor, dirty, finalQuestion, makeDraft, type Draft } from "../../ProblemManager/src/editor";
 import { Icon, Modal } from "../../ProblemManager/src/ui";
 import { completionDate } from "./paper-review";
-import { PaperTraining, TimeTransfer, defaultNumbers, formatDuration, type TrainingTarget } from "./paper-training";
+import { PaperTraining, TimeTransfer, defaultNumbers, type TrainingTarget } from "./paper-training";
+import { PaperTimeline, formatDuration, questionTimes, sequentialTimeline, transferTiming, type QuestionTiming } from "./paper-timeline";
 import { PaperStats } from "./paper-stats";
 import "./papers.css";
 
@@ -28,6 +30,7 @@ type PaperReview = {
   ideal_score: number | null;
   questions: Record<number, QuestionReview>;
   training_id?: string;
+  timing?: QuestionTiming[];
 };
 
 type ReviewPaper = Pick<Paper, "id" | "title" | "review"> & {
@@ -39,10 +42,10 @@ function comparePapers(a: Paper, b: Paper) {
   return b.year - a.year || a.title.localeCompare(b.title, "zh-CN");
 }
 
-function ReviewEditor({ paper, close, save, history, selectHistory, readOnly = false, timed = false }: {
+function ReviewEditor({ paper, close, save, history, selectHistory, readOnly = false, timed = false, resume }: {
   paper: ReviewPaper; close: () => void; save: (paper: Paper) => void;
   history?: PaperReview[]; selectHistory?: (index: number) => void;
-  readOnly?: boolean; timed?: boolean;
+  readOnly?: boolean; timed?: boolean; resume?: () => void;
 }) {
   const [review, setReview] = useState<PaperReview>(() => paper.review ?? {
     done: false, completed_on: "", max_score: 150, ideal_score: null, questions: {},
@@ -67,16 +70,22 @@ function ReviewEditor({ paper, close, save, history, selectHistory, readOnly = f
   const times = Object.fromEntries(Object.entries(review.questions).flatMap(([number, question]) =>
     question.elapsed_ms === undefined ? [] : [[number, question.elapsed_ms]]));
 
+  const numbers = [...new Set(paper.rows.map(row => row.number))].sort((a, b) => a - b);
+
   function transferTime(source: number, target: number, keep: number) {
     setReview(current => {
       const from = current.questions[source];
       if (from?.elapsed_ms === undefined || keep >= from.elapsed_ms) return current;
       const to = current.questions[target] ?? { deduction: null, note: "" };
-      return { ...current, questions: {
-        ...current.questions,
-        [source]: { ...from, elapsed_ms: keep },
-        [target]: { ...to, elapsed_ms: (to.elapsed_ms ?? 0) + from.elapsed_ms - keep },
-      } };
+      return {
+        ...current,
+        timing: current.timing && transferTiming(current.timing, source, target, from.elapsed_ms - keep),
+        questions: {
+          ...current.questions,
+          [source]: { ...from, elapsed_ms: keep },
+          [target]: { ...to, elapsed_ms: (to.elapsed_ms ?? 0) + from.elapsed_ms - keep },
+        },
+      };
     });
   }
 
@@ -97,7 +106,7 @@ function ReviewEditor({ paper, close, save, history, selectHistory, readOnly = f
     }
   }
 
-  return <Modal title="做题记录 · 错因分析" wide onClose={() => { if (!saving) close(); }}>
+  return <Modal title="做题记录 · 错因分析" layout="review" onClose={() => { if (!saving) close(); }}>
     <form onSubmit={e => { e.preventDefault(); void submit(); }}>
       {!!history?.length && <label className="modal-content review-history">做题记录
         <select value={readOnly ? history.indexOf(paper.review!) : -1} onChange={e => selectHistory?.(Number(e.target.value))}>
@@ -126,8 +135,10 @@ function ReviewEditor({ paper, close, save, history, selectHistory, readOnly = f
         <p className="muted">未填扣分的题目按 0 扣分计算。非技术性失分默认为 0，不能超过该题扣分。理想总得分 = 总得分 + 非技术性失分合计。坏题按满分计，原扣分和备注会保留。</p>
         {paper.review?.ideal_score != null && !Object.values(paper.review.questions).some(q => q.nontechnical_loss !== undefined) &&
           <p className="muted">旧记录的理想总得分为 {format(paper.review.ideal_score)}，请按题补录非技术性失分；保存后将采用自动计算值。</p>}
+        {review.done && <PaperTimeline numbers={numbers}
+          timeline={review.timing ?? sequentialTimeline(numbers, times)} inferred={review.timing === undefined} />}
         {!readOnly && Object.values(times).some(time => time > 0) &&
-          <TimeTransfer numbers={[...new Set(paper.rows.map(row => row.number))]} times={times} move={transferTime} />}
+          <TimeTransfer numbers={numbers} times={times} move={transferTime} />}
         <table className="review-questions">
           <thead><tr><th scope="col">题号</th><th scope="col">扣分</th><th scope="col">非技术性失分</th><th scope="col">备注</th><th scope="col">做题耗时</th><th scope="col">坏题</th></tr></thead>
           <tbody>{paper.rows.map(({ number, question }) => <tr key={number}>
@@ -150,6 +161,7 @@ function ReviewEditor({ paper, close, save, history, selectHistory, readOnly = f
         {error && <p className="warning" role="alert">{error}</p>}
       </fieldset>
       <footer className="dialog-footer">
+        {resume && <button type="button" disabled={saving} onClick={resume}>继续做题</button>}
         <button type="button" disabled={saving} onClick={close}>{readOnly ? "关闭" : "取消"}</button>
         {!readOnly && <button type="submit" className="primary" disabled={saving}>保存做题记录</button>}
       </footer>
@@ -177,138 +189,46 @@ function compactStem(stem: string) {
     .trim();
 }
 
-type ImageField = "stem" | "analysis" | number;
-
-function updateImageField(question: Question, field: ImageField, transform: (text: string) => string) {
-  if (typeof field === "number") {
-    const values = options.map((_, i) => i === field ? transform(question.options[i] ?? "") : question.options[i] ?? "");
-    return { ...question, options: values };
-  }
-  return { ...question, [field]: transform(question[field]) };
-}
-
 function PaperEditor({ question, save, close }: {
   question: Question; save: (q: Question) => void; close: () => void;
 }) {
-  const [draft, setDraft] = useState(() => ({ ...question, stem: compactStem(question.stem) }));
-  const [files, setFiles] = useState<ImageFiles>({});
-  const [attaching, setAttaching] = useState(false);
-  const [replacement, setReplacement] = useState("");
-  const [field, setField] = useState<ImageField>("stem");
-  const context = { ...paperContext, files };
-  const images = [...new Set([...draft.image_paths, ...draft.analysis_image_paths])];
+  const [draft, setDraft] = useState<Draft | null>(() => makeDraft(question, paperContext.keys, true));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [discard, setDiscard] = useState(false);
-  const changed = JSON.stringify(draft) !== JSON.stringify({ ...question, stem: compactStem(question.stem) });
-  const cancel = () => { if (!saving && !attaching) { if (changed) setDiscard(true); else close(); } };
-  async function attach(source: File | string | undefined, target: ImageField, start?: number, end?: number) {
-    if (saving || attaching) return;
-    setAttaching(true);
-    setError("");
-    try {
-      const input = source ?? await invoke<string | null>("recognition_paste_image");
-      if (!input) return;
-      const data = typeof input === "string" && input.startsWith("data:image/png;base64,") ? input : raster(await loadImage(input));
-      const path = "images/paper-" + uid().slice(0, 24) + ".png";
-      const code = "[[image:" + basename(path) + "]]";
-      setFiles(current => ({ ...current, [path]: data }));
-      setDraft(current => {
-        if (replacement) {
-          const replace = (text: string) => text.replace(imagePattern(), (whole: string, ...groups: string[]) =>
-            matchImage([whole, ...groups], [replacement], {}) ? whole.replace(groups[0] || groups[2], basename(path)) : whole);
-          return {
-            ...current, stem: replace(current.stem), options: current.options.map(replace), analysis: replace(current.analysis),
-            image_paths: current.image_paths.map(item => item === replacement ? path : item),
-            analysis_image_paths: current.analysis_image_paths.map(item => item === replacement ? path : item),
-          };
-        }
-        const next = updateImageField(current, target, text => {
-          const offset = start ?? text.length;
-          return text.slice(0, offset) + "\n" + code + "\n" + text.slice(end ?? offset);
-        });
-        const key = target === "analysis" ? "analysis_image_paths" : "image_paths";
-        return { ...next, [key]: [...next[key], path] };
-      });
-      setReplacement("");
-    } catch (e) { setError(errorText(e)); }
-    finally { setAttaching(false); }
-  }
-
-  function paste(event: ClipboardEvent<HTMLTextAreaElement>, target: ImageField) {
-    const image = Array.from(event.clipboardData.files).find(file => file.type.startsWith("image/"));
-    if (!image && (event.clipboardData.getData("text/plain") || event.clipboardData.getData("text/html"))) return;
-    event.preventDefault();
-    void attach(image, target, event.currentTarget.selectionStart, event.currentTarget.selectionEnd);
-  }
+  if (!draft) return null;
+  const cancel = () => { if (!saving) { if (dirty(draft)) setDiscard(true); else close(); } };
 
   async function submit() {
-    if (saving || attaching) return;
+    if (saving || !draft?.q.stem.trim()) return;
     setSaving(true);
     setError("");
-    const next = {
-      ...draft, stem: normalizeText(compactStem(draft.stem)), answer: normalizeText(draft.answer),
-      analysis: normalizeText(draft.analysis), options: draft.options.map(normalizeText),
-    };
-    next.image_paths = next.image_paths.filter(path => [next.stem, ...next.options].some(text =>
-      Array.from(text.matchAll(imagePattern())).some(code => matchImage(code, [path], {}))));
-    next.analysis_image_paths = next.analysis_image_paths.filter(path =>
-      Array.from(next.analysis.matchAll(imagePattern())).some(code => matchImage(code, [path], {})));
-    next.image_path = next.image_paths[0] ?? "";
+    const next = finalQuestion(draft, paperContext.keys);
     try {
-      await invoke("save_paper_question", { question: next, images: files });
+      await invoke("save_paper_question", { question: next, images: draft.files });
       save(next);
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error) {
+      setError(errorText(error));
       setSaving(false);
     }
   }
 
   return <Modal title={question.source} wide onClose={cancel}>
-    <form onSubmit={e => { e.preventDefault(); void submit(); }}>
-      <div className="modal-content paper-edit">
-        <fieldset disabled={saving || attaching}>
-          <label>题型<select value={draft.question_type} onChange={e => setDraft({ ...draft, question_type: e.target.value })}>
-            {questionTypes.map(type => <option key={type}>{type}</option>)}
-          </select></label>
-          <label>题干<textarea onFocus={() => setField("stem")} onPaste={e => paste(e, "stem")} required rows={7} value={draft.stem} onChange={e => setDraft({ ...draft, stem: e.target.value })} /></label>
-          {choice(draft.question_type) && options.map((label, i) => <label key={label}>选项 {label}
-            <textarea onFocus={() => setField(i)} onPaste={e => paste(e, i)} rows={2} value={draft.options[i] ?? ""} onChange={e => {
-              const next = options.map((_, index) => index === i ? e.target.value : draft.options[index] ?? "");
-              setDraft({ ...draft, options: next });
-            }} />
-          </label>)}
-          {(["answer", "analysis"] as const).map(field => <label key={field}>{field === "answer" ? "答案" : "解析"}
-            <textarea onFocus={() => { if (field === "analysis") setField(field); }} onPaste={e => { if (field === "analysis") paste(e, field); }} rows={3} value={draft[field]} onChange={e => setDraft({ ...draft, [field]: e.target.value })} />
-          </label>)}
-          <label>配图操作<select value={replacement} onChange={e => setReplacement(e.target.value)}>
-            <option value="">插入到当前题干、选项或解析</option>
-            {images.map((path, i) => <option key={path} value={path}>替换图片 {i + 1}</option>)}
-          </select></label>
-          <div className="row wrap">
-            <button type="button" onClick={() => void attach(undefined, field)}>粘贴图片</button>
-            <button type="button" onClick={async () => {
-              try {
-                const input = await invoke<string | null>("recognition_choose_image");
-                if (input) await attach(input, field);
-              } catch (e) { setError(errorText(e)); }
-            }}>选择图片…</button>
-          </div>
-          <div className="thumbnails">{images.map((path, i) => <button type="button" key={path}
-            aria-pressed={replacement === path} onClick={() => setReplacement(path)}>
-            <QuestionImage path={path} context={context} thumb />图片 {i + 1}
-          </button>)}</div>
-        </fieldset>
-        <div className="preview-paper"><QuestionContent q={draft} context={context} details omitEmpty /></div>
-      </div>
-      {error && <p className="warning" role="alert">{error}</p>}
-      <footer className="dialog-footer">
-        {discard ? <><span>放弃未保存的修改？</span><button type="button" onClick={() => setDiscard(false)}>继续编辑</button>
-          <button type="button" className="danger" onClick={close}>放弃修改</button></> :
-          <><button type="button" disabled={saving} onClick={cancel}>取消</button>
-            <button type="submit" className="primary" disabled={saving || attaching || !draft.stem.trim()}>{saving ? "正在保存…" : "保存套卷题目"}</button></>}
-      </footer>
-    </form>
+    <div className="paper-edit">
+      <fieldset disabled={saving || discard}>
+        <Editor draft={draft} update={setDraft} keys={paperContext.keys} imageCommand={paperContext.imageCommand}
+          methods={[]} report={error => setError(errorText(error))} />
+      </fieldset>
+    </div>
+    {error && <p className="warning" role="alert">{error}</p>}
+    <footer className="dialog-footer">
+      {discard ? <><span>放弃未保存的修改？</span><button onClick={() => setDiscard(false)}>继续编辑</button>
+        <button className="danger" onClick={close}>放弃修改</button></> :
+        <><button disabled={saving} onClick={cancel}>取消</button>
+          <button className="primary" disabled={saving || !draft.q.stem.trim()} onClick={() => void submit()}>
+            {saving ? "正在保存…" : "保存套卷题目"}
+          </button></>}
+    </footer>
   </Modal>;
 }
 
@@ -360,7 +280,7 @@ function PaperTrash({ papers, busy, error, close, restore, remove }: {
   papers: Paper[]; busy: boolean; error: string; close: () => void;
   restore: (paper: Paper) => void; remove: (paper: Paper) => void;
 }) {
-  return <Modal title="试卷垃圾箱" wide onClose={close}>
+  return <Modal title="试卷垃圾箱" layout="review" onClose={close}>
     <div className="modal-content">
       {papers.length ? <ul className="paper-trash-list">
         {papers.map(paper => <li key={paper.id}>
@@ -392,13 +312,13 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
   const [expanded, setExpanded] = useState<number[]>([]);
   const [statistics, setStatistics] = useState(false);
   const [status, setStatus] = useState("");
-  const [reviewing, setReviewing] = useState(false);
+  const [reviewing, setReviewing] = useState<Paper>();
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [trainingId, setTrainingId] = useState<string>();
-  const [trainingReview, setTrainingReview] = useState<ReviewPaper>();
+  const [trainingReview, setTrainingReview] = useState<{ paper: ReviewPaper; resume: () => void }>();
   const [binding, setBinding] = useState<Paper>();
   const [loadingBinding, setLoadingBinding] = useState(false);
-  const [editing, setEditing] = useState<Question>();
+  const [editing, setEditing] = useState<{ paperId: string; question: Question }>();
   const [trashOpen, setTrashOpen] = useState(false);
   const [removal, setRemoval] = useState<PaperRemoval>();
   const [trashBusy, setTrashBusy] = useState(false);
@@ -411,12 +331,11 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
     return () => { active = false; };
   }, [attempt]);
 
-  const startTraining = () => { if (catalog || error) setTrainingId(uid()); };
+  const startTraining = () => { if (catalog || error) setTrainingId(current => current ?? uid()); };
   useEffect(() => {
     let active = true;
     let stop: (() => void) | undefined;
     void getCurrentWindow().listen<string>("paper-menu-action", ({ payload }) => {
-      if (document.querySelector("dialog[open]")) return;
       if (payload === "training") startTraining();
       if (payload === "statistics") setStatistics(true);
     }).then(unlisten => { if (active) stop = unlisten; else unlisten(); }).catch(console.error);
@@ -432,33 +351,34 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
   const rows = paper?.rows.filter(row => number === undefined || row.number === number) ?? [];
   const selectPaper = (id: string) => { setStatistics(false); setPaperId(id); setNumber(undefined); setExpanded([]); };
 
-  function prepareTrainingReview(target: TrainingTarget, times: Record<number, number>) {
+  function prepareTrainingReview(target: TrainingTarget, timing: QuestionTiming[], resume: () => void) {
+    const times = questionTimes(timing);
     const selected = "paper" in target ? target.paper : undefined;
     const rows = selected?.rows ?? defaultNumbers.map(number => ({ number }));
     const date = completionDate(true, "");
-    setTrainingReview({
+    setTrainingReview({ resume, paper: {
       id: selected?.id ?? `training-${trainingId}`,
       ...("paper" in target ? { title: target.paper.title } : { title: target.title, freeTrainingTitle: target.title }),
       rows,
       review: {
         done: true, completed_on: date, max_score: selected?.review?.max_score ?? 150, ideal_score: null,
-        training_id: trainingId,
+        training_id: trainingId, timing,
         questions: Object.fromEntries(rows.map(({ number }) => [number, {
           deduction: null, note: "", elapsed_ms: times[number],
           bad_question: selected?.review?.questions[number]?.bad_question,
         }])),
       },
-    });
+    } });
   }
 
-  function saveReview(saved: Paper) {
+  function saveReview(saved: Paper, fromTraining = false) {
     setCatalog(current => {
       const items = current ?? [];
       return items.some(item => item.id === saved.id)
         ? items.map(item => item.id === saved.id ? saved : item)
         : [saved, ...items];
     });
-    if (trainingReview) {
+    if (fromTraining) {
       setTrainingReview(undefined);
       setTrainingId(undefined);
       setKind(saved.kind);
@@ -466,8 +386,9 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
       setRegion("");
       setStatus("");
       selectPaper(saved.id);
+    } else {
+      setReviewing(undefined);
     }
-    setReviewing(false);
     report("已保存做题记录");
   }
 
@@ -482,7 +403,7 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
     setStatus("");
     selectPaper(saved.id);
     setHistoryIndex(trainingId ? saved.review_history?.findIndex(review => review.training_id === trainingId) ?? -1 : -1);
-    setReviewing(true);
+    setReviewing(saved);
     report(`已绑定到《${saved.title}》`);
   }
 
@@ -566,7 +487,7 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
       <header className="paper-header">
         <div className="eyebrow">{kind === "official" ? "高考真题" : kind === "mock" ? "模拟题" : "自由训练"}</div>
         <h1>{statistics ? "完成情况统计" : paper?.title ?? "套卷整理"}</h1>
-        <button className="primary" disabled={!catalog && !error} onClick={startTraining}>定时训练</button>
+        <button className="primary" disabled={!!trainingId || (!catalog && !error)} onClick={startTraining}>定时训练</button>
         {!statistics && paper && <div className="row wrap paper-controls">
           {paper.kind !== "training" && <label>查看<select value={number ?? ""} onChange={e => setNumber(e.target.value ? Number(e.target.value) : undefined)}>
             <option value="">整卷</option>
@@ -574,7 +495,7 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
           </select></label>}
           <span className="muted">共 {paper.rows.length} 题</span>
           <span className="muted">{paper.review?.done ? (paper.review.completed_on ? `完成于 ${paper.review.completed_on}` : "已完成 · 日期未填写") : "尚未完成"}</span>
-          <button onClick={() => { setHistoryIndex(-1); setReviewing(true); }}>{paper.review?.done && <span className="paper-done" aria-hidden="true">✓</span>} 做题记录</button>
+          <button disabled={!!reviewing} onClick={() => { setHistoryIndex(-1); setReviewing(paper); }}>{paper.review?.done && <span className="paper-done" aria-hidden="true">✓</span>} 做题记录</button>
           {paper.kind === "training" && paper.review && <button disabled={loadingBinding}
             onClick={() => void openBinding(paper)}>{loadingBinding ? "正在读取试卷…" : "绑定试卷…"}</button>}
           <button onClick={() => confirmRemoval(paper, "trash")}>移入垃圾箱…</button>
@@ -595,8 +516,8 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
                   title={addedIds.has(question.id) ? "已加入总题库" : "加入总题库"}
                   aria-label={addedIds.has(question.id) ? `第 ${n} 题已加入总题库` : `将第 ${n} 题加入总题库`}
                   onClick={() => void add({ ...question, stem: compactStem(question.stem) })}><Icon name="plus" /></button>
-                <button className="quiet paper-question-action" disabled={busy} title="编辑"
-                  aria-label={`编辑第 ${n} 题`} onClick={() => setEditing(question)}><Icon name="edit" /></button>
+                <button className="quiet paper-question-action" disabled={busy || !!editing} title="编辑"
+                  aria-label={`编辑第 ${n} 题`} onClick={() => setEditing({ paperId: paper!.id, question })}><Icon name="edit" /></button>
               </div>
               <QuestionContent q={{ ...question, stem: compactStem(question.stem) }} context={paperContext}
                 details={open} omitEmpty={false} stemPrefix={<strong className="paper-question-number">{n}.</strong>} />
@@ -614,14 +535,17 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
     {trainingId && <PaperTraining papers={(catalog ?? []).filter(item => !item.trashed && item.kind !== "training")}
       selected={paper?.kind === "training" ? undefined : paper}
       close={() => setTrainingId(undefined)} finish={prepareTrainingReview} />}
-    {trainingReview && <ReviewEditor paper={trainingReview} timed
-      close={() => setTrainingReview(undefined)} save={saveReview} />}
+    {trainingReview && <ReviewEditor paper={trainingReview.paper} timed resume={() => {
+      trainingReview.resume();
+      setTrainingReview(undefined);
+    }}
+      close={() => setTrainingReview(undefined)} save={saved => saveReview(saved, true)} />}
     {binding && <BindTraining training={binding} papers={catalog ?? []}
       close={() => setBinding(undefined)} save={finishBinding} />}
     {trashOpen && <PaperTrash papers={(catalog ?? []).filter(item => item.trashed)} busy={trashBusy}
       error={removal ? "" : trashError} close={() => { if (!trashBusy) setTrashOpen(false); }}
       restore={item => void changeTrash(item, "restore")} remove={item => confirmRemoval(item, "delete")} />}
-    {removal && <Modal title={removal.action === "delete" ? "彻底删除试卷" : "移入垃圾箱"}
+    {removal && <Modal title={removal.action === "delete" ? "彻底删除试卷" : "移入垃圾箱"} layout="prompt"
       onClose={() => { if (!trashBusy) setRemoval(undefined); }}>
       <div className="modal-content">
         <strong>{removal.paper.title}</strong>
@@ -636,12 +560,12 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
         </button>
       </footer>
     </Modal>}
-    {reviewing && paper && <ReviewEditor key={`${paper.id}:${historyIndex}`}
-      paper={historyIndex < 0 ? paper : { ...paper, review: paper.review_history?.[historyIndex] }}
-      history={paper.review_history} selectHistory={setHistoryIndex} readOnly={historyIndex >= 0}
-      close={() => setReviewing(false)} save={saveReview} />}
-    {editing && <PaperEditor question={editing} close={() => setEditing(undefined)} save={question => {
-      setCatalog(current => current?.map(item => item.id === paperId ? {
+    {reviewing && <ReviewEditor key={`${reviewing.id}:${historyIndex}`}
+      paper={historyIndex < 0 ? reviewing : { ...reviewing, review: reviewing.review_history?.[historyIndex] }}
+      history={reviewing.review_history} selectHistory={setHistoryIndex} readOnly={historyIndex >= 0}
+      close={() => setReviewing(undefined)} save={saveReview} />}
+    {editing && <PaperEditor question={editing.question} close={() => setEditing(undefined)} save={question => {
+      setCatalog(current => current?.map(item => item.id === editing.paperId ? {
         ...item, rows: item.rows.map(row => row.question.id === question.id ? { ...row, question } : row),
       } : item));
       setEditing(undefined);

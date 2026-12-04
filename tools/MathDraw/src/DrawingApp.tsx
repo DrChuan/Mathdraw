@@ -1,10 +1,11 @@
+import { ToolWindow } from "../../src/ToolWindow";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { hasConstraintMotions,settleConstraintMotions } from './constraintPending';
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy, Download, X } from "lucide-react";
+import { Copy, Crop, Download, X } from "lucide-react";
 import {
   newDrawing,
   type DrawingDocument,
@@ -24,8 +25,9 @@ import {
 import { applyDefinition, normalizeDrawing } from "./model";
 import { useCurveSampler } from "./useCurveSampler";
 import { isLineEquation } from "./expression";
-import { sceneFor, exportSvg, labelPlainText } from "./scene";
+import { sceneFor, exportSvg, labelPlainText, type SceneBounds } from "./scene";
 import { drawingAdapter as adapter } from "./adapter";
+import { DrawingCapture } from "./DrawingCapture";
 import DrawingWorkbench from "./DrawingWorkbench";
 import { constraintLocusPoints,refreshDeclaredCurves,constraintHidden } from "./constraints/document";
 import "./drawing.css";
@@ -88,6 +90,8 @@ export default function DrawingApp() {
   const [size, setSize] = useState<Vec2>([1000, 700]),
     canvas = useRef<HTMLDivElement>(null),
     svg = useRef<SVGSVGElement>(null);
+  const [capture, setCapture] = useState<{ doc: DrawingDocument; size: Vec2 } | null>(null);
+  const capturing = capture?.doc === doc && capture.size === size;
   const undoStack = useRef<string[]>([]),
     redoStack = useRef<string[]>([]),
     [historyTick, setHistoryTick] = useState(0),
@@ -535,28 +539,24 @@ export default function DrawingApp() {
       ),
     });
   };
-  const exportDrawing = async (format: "svg" | "png" | "clipboard") => {
-    flushEditor.current?.();
-    try{await settleConstraintMotions(docRef.current.id);}catch(e){setError(message(e));return;}
-    if (docRef.current !== doc || curvePending) {
-      setError("曲线正在计算，请稍候再导出");
-      return;
-    }
-    if (fontError || !fontsReady) {
-      setError(fontError || "字体正在加载");
-      return;
-    }
-    if (curveResults.some((c) => c.error)) {
-      setError("请先处理曲线计算错误");
-      return;
-    }
+  const closeCapture = () => {
+    setCapture(null);
+    svg.current?.focus();
+  };
+  const exportDrawing = async (format: "svg" | "png" | "clipboard", region?: SceneBounds) => {
+    if (busy) return;
     setBusy(true);
     try {
-      const measured = {
+      flushEditor.current?.();
+      await settleConstraintMotions(docRef.current.id);
+      if (docRef.current !== doc || curvePending) throw new Error("曲线正在计算，请稍候再导出");
+      if (fontError || !fontsReady) throw new Error(fontError || "字体正在加载");
+      if (curveResults.some(c => c.error)) throw new Error("请先处理曲线计算错误");
+      const measured = region ? sceneFor(doc, curveResults, size, region) : {
         ...scene,
         bounds: [...scene.bounds] as typeof scene.bounds,
       };
-      svg.current
+      if (!region) svg.current
         ?.querySelectorAll<SVGTextElement>("[data-draw-text]")
         .forEach((text) => {
           const b = text.getBBox();
@@ -567,17 +567,21 @@ export default function DrawingApp() {
             Math.max(measured.bounds[3], b.y + b.height + 15),
           ];
         });
-      const result = await adapter.export(
-        exportSvg(measured, doc, size),
-        format,
-        doc.output.width,
-      );
-      if (result)
+      let width = doc.output.width;
+      if (region) {
+        const ratio = (region[3] - region[2]) / (region[1] - region[0]);
+        // Leave room for the native PNG renderer to round the height up.
+        width = Math.max(100, Math.floor(Math.min(width, 15999 / ratio, Math.sqrt(39_990_000 / ratio))));
+      }
+      const result = await adapter.export(exportSvg(measured, doc, size, region), format, width);
+      if (result) {
         setStatus(
           format === "clipboard"
             ? "图片已复制，可粘贴到 Word 等软件"
             : `已导出到 ${result}`,
         );
+        if (region) closeCapture();
+      }
     } catch (e) {
       setError(message(e));
     } finally {
@@ -609,13 +613,25 @@ export default function DrawingApp() {
     ...currentDoc.errors.values(),
     ...curveResults.flatMap((c) => (c.error ? [c.error] : [])),
   ].filter(Boolean);
+  function cancelClose() {
+    if (busy) return;
+    setIntent(null);
+    intentRef.current = null;
+    closeLock.current = false;
+    void invoke("drawing_finish_close", { exit: intent === "quit", approved: false });
+  }
   return (
     <div className="drawing-app">
 
       <DrawingWorkbench
         key={doc.id}
         nativeModeMenu={nativeMenu}
-        fileActions={!nativeMenu && <>
+        fileActions={<>
+        <button aria-pressed={capturing} disabled={!ready || busy || curvePending}
+          onClick={() => capturing ? closeCapture() : setCapture({ doc, size })}>
+          <Crop size={14} /> 截取图片
+        </button>
+        {!nativeMenu && <>
         <button
           onClick={() => void exportDrawing("clipboard")}
           disabled={busy || curvePending}
@@ -632,6 +648,9 @@ export default function DrawingApp() {
           </div>
         </details>
         </>}
+        </>}
+        canvasOverlay={capturing && <DrawingCapture size={size} busy={busy}
+          onCancel={closeCapture} onExport={(format, region) => void exportDrawing(format, region)} />}
         doc={doc}
         scene={scene}
         curves={curveResults}
@@ -677,6 +696,7 @@ export default function DrawingApp() {
         </span>
       </footer>
       {intent && (
+        <ToolWindow title="保存绘图修改" layout="prompt" onClose={cancelClose}>
         <div className="draw-modal-shade">
           <div className="draw-modal" role="dialog" aria-label="保存绘图修改">
             <h2>保存绘图修改？</h2>
@@ -684,15 +704,7 @@ export default function DrawingApp() {
             <div className="draw-button-row">
               <button
                 disabled={busy}
-                onClick={() => {
-                  setIntent(null);
-                  intentRef.current = null;
-                  closeLock.current = false;
-                  void invoke("drawing_finish_close", {
-                    exit: intent === "quit",
-                    approved: false,
-                  });
-                }}
+                onClick={cancelClose}
               >
                 取消
               </button>
@@ -728,6 +740,7 @@ export default function DrawingApp() {
             </div>
           </div>
         </div>
+        </ToolWindow>
       )}
     </div>
   );

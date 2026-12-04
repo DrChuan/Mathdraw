@@ -45,6 +45,29 @@ pub fn edit(app: &AppHandle, entries: &[Entry]) -> tauri::Result<Submenu<Wry>> {
     Ok(menu)
 }
 
+const RECOGNITION_EVENT: &str = "toolbox-recognition";
+
+pub fn recognition_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
+    MenuItem::with_id(app, RECOGNITION_EVENT, "识别题目图片…", true, Some("Ctrl+R"))
+}
+
+pub fn handle_recognition(app: &AppHandle, id: &str) -> bool {
+    if id != RECOGNITION_EVENT {
+        return false;
+    }
+    let labels = ["main", "drawing", "slides"];
+    let focused = app.webview_windows().into_values()
+        .find(|window| window.is_focused().unwrap_or(false));
+    let owner = focused.as_ref().and_then(|window| {
+        let label = window.label();
+        labels.into_iter().find(|owner| label == *owner || label.starts_with(&format!("tool-window-{owner}-")))
+    }).and_then(|label| app.get_webview_window(label));
+    if let Some(window) = owner.or_else(|| labels.into_iter().find_map(|label| app.get_webview_window(label))) {
+        let _ = window.emit(RECOGNITION_EVENT, ());
+    }
+    true
+}
+
 fn appearance(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
     let appearance = Submenu::with_id(app, "toolbox-appearance", "外观", true)?;
     let colors = Submenu::with_id(app, "toolbox-themes", "主题色", true)?;
@@ -93,6 +116,7 @@ pub fn build(app: &AppHandle, groups: &[&dyn IsMenuItem<Wry>]) -> tauri::Result<
     let _ = name;
     menu.append_items(groups)?;
     if app.config().identifier != "lab.chuan.mathtoolbox" {
+        menu.append(&Submenu::with_items(app, "工具", true, &[&recognition_item(app)?])?)?;
         menu.append(&appearance(app)?)?;
     }
     let window = Submenu::with_items(

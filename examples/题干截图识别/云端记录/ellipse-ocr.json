@@ -138,5 +138,20 @@
         }
       }
     ]
+  },
+  "request_id": "3dd6f8c1-8859-9baa-8997-a3389677d21b",
+  "usage": {
+    "image_tokens": 590,
+    "input_tokens": 625,
+    "input_tokens_details": {
+      "image_tokens": 590,
+      "text_tokens": 35
+    },
+    "output_tokens": 451,
+    "output_tokens_details": {
+      "text_tokens": 451
+    },
+    "prompt_tokens_details": {},
+    "total_tokens": 1076
   }
 }

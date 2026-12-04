@@ -2,7 +2,7 @@ import { existsSync,readFileSync,mkdirSync,mkdtempSync,writeFileSync,rmSync,open
 import { spawn,execFileSync } from 'node:child_process';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
-import {drawingSourceHash,installLocalDrawing} from './local-drawing.mjs';
+import {localSourceHash,installLocalDrawing} from './local-build.mjs';
 const projectRoot=path.resolve(import.meta.dirname,'..');
 const appRoot=path.join(projectRoot,'tools');
 const outputRoot=path.join(projectRoot,'产物'),cache=path.join(projectRoot,'.build-cache');
@@ -13,7 +13,7 @@ const lockPath=path.join(cache,'local-drawing-build.lock');
 try{
   if(!['darwin','win32'].includes(process.platform))throw Error('支持 macOS 和 Windows。');
   mkdirSync(cache,{recursive:true});
-  const app=path.join(outputRoot,mac?'Mathdraw.app':'mathdraw.exe'),hash=drawingSourceHash(appRoot);
+  const app=path.join(outputRoot,mac?'Mathdraw.app':'mathdraw.exe'),hash=localSourceHash(appRoot);
   let saved;try{saved=JSON.parse(readFileSync(path.join(cache,'local-drawing-build.json'),'utf8'));}catch{}
   if(!existsSync(app)||saved?.sourceHash!==hash||saved?.application!==app){
     try{lock=openSync(lockPath,'wx');}catch{throw Error('另一个启动构建正在进行，请等待完成后重试。');}

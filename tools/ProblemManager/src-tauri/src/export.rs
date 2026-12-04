@@ -1,9 +1,9 @@
 use crate::{
     images::{code_key, code_width, matches, IMAGE_CODE},
-    library::{atomic_write, error, id, image_data, local_image, marker, Question, Result, Store},
+    library::{atomic_write, basename, error, id, image_data, local_image, marker, Question, Result, Store},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use regex::Regex;
+use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -76,13 +76,26 @@ impl Assets<'_> {
         Ok(Some(alias))
     }
 
+    fn graphic(&mut self, path: &str, percent: Option<u32>, option: bool) -> Result<Option<String>> {
+        let Some(alias) = self.alias(path)? else {
+            return Ok(None);
+        };
+        let path = format!(r"\detokenize{{{alias}}}");
+        let graphic = if let Some(percent) = percent {
+            let scale = percent.clamp(10, 100) as f64 / 100.0;
+            let height = if option { "0.16" } else { "0.72" };
+            format!(r"\PMScaledImage{{{path}}}{{{scale:.2}}}{{{height}\textheight}}")
+        } else {
+            let (width, height) = if option { ("0.82", "0.16") } else { ("0.68", "0.30") };
+            format!(r"\includegraphics[width={width}\linewidth,height={height}\textheight,keepaspectratio]{{{path}}}")
+        };
+        Ok(Some(graphic))
+    }
+
     fn image(&mut self, path: &str, caption: &str, percent: Option<u32>) -> Result<String> {
-        let Some(alias) = self.alias(path)? else { return Ok(String::new()); };
-        let width = percent.unwrap_or(68).clamp(10, 100) as f64 / 100.0;
-        let height = if percent.is_some() { "0.72" } else { "0.30" };
-        Ok(format!(
-            r"\par\begin{{center}}\includegraphics[width={width:.2}\linewidth,height={height}\textheight,keepaspectratio]{{\detokenize{{{alias}}}}}\par {caption}\end{{center}}"
-        ))
+        Ok(self.graphic(path, percent, false)?
+            .map(|graphic| format!(r"\par\begin{{center}}{graphic}\par {caption}\end{{center}}"))
+            .unwrap_or_default())
     }
 }
 
@@ -174,6 +187,20 @@ fn inline(text: &str, breaks: bool, spec: &ExportSpec) -> String {
     output.trim().to_string()
 }
 
+fn image_width(q: &Question, spec: &ExportSpec, path: &str, code: Option<&Captures<'_>>) -> Option<u32> {
+    let key = marker(path);
+    spec.widths
+        .get(&q.id)
+        .and_then(|widths| widths.get(&key))
+        .copied()
+        .or_else(|| code.and_then(code_width))
+        .unwrap_or_else(|| {
+            q.image_widths.get(&key)
+                .or_else(|| q.image_widths.get(&format!("[[image:{}]]", basename(path))))
+                .copied()
+        })
+}
+
 fn choice(
     question: &Question,
     spec: &ExportSpec,
@@ -232,8 +259,8 @@ fn choice(
                 let Some(path) = question.image_paths.iter().find(|p| matches(code_key(&code), p)) else { continue };
                 let whole = code.get(0).unwrap();
                 value.push_str(&inline(&text[offset..whole.start()], false, spec));
-                if let Some(alias) = assets.alias(path)? {
-                    value.push_str(&format!(r"\includegraphics[width=.82\linewidth,height=.16\textheight,keepaspectratio]{{\detokenize{{{alias}}}}}"));
+                if let Some(graphic) = assets.graphic(path, image_width(question, spec, path, Some(&code)), true)? {
+                    value.push_str(&graphic);
                 }
                 used.insert(path.clone());
                 offset = whole.end();
@@ -273,14 +300,6 @@ fn question_source(
     output.push(format!(
         r"\Needspace{{\dimexpr {lines}\baselineskip{extra}\relax}}"
     ));
-    let key_width = |path: &str, source_width: Option<u32>| {
-        let key = marker(path);
-        spec.widths
-            .get(&q.id)
-            .and_then(|widths| widths.get(&key))
-            .copied()
-            .unwrap_or_else(|| source_width.or(q.image_widths.get(&key).copied()))
-    };
     let mut used = HashSet::new();
     let mut offset = 0;
     let mut first = true;
@@ -297,7 +316,7 @@ fn question_source(
         let Some(path) = q.image_paths.iter().find(|p| matches(code_key(&code), p)) else { continue };
         let whole = code.get(0).unwrap();
         emit_stem(&mut output, &q.stem[offset..whole.start()]);
-        output.push(assets.image(path, "", key_width(path, code_width(&code)))?);
+        output.push(assets.image(path, "", image_width(q, spec, path, Some(&code)))?);
         offset = whole.end();
         used.insert(path.clone());
     }
@@ -316,7 +335,7 @@ fn question_source(
         output.push(assets.image(
             path,
             &format!("第{index}题图{suffix}"),
-            key_width(path, None),
+            image_width(q, spec, path, None),
         )?);
     }
     output.push(options);
@@ -366,13 +385,13 @@ fn question_source(
                 .find(|path| matches(code_key(&code), path))
             {
                 used.push(path);
-                output.push(assets.image(path, "", key_width(path, code_width(&code)))?);
+                output.push(assets.image(path, "", image_width(q, spec, path, Some(&code)))?);
             }
         }
         add_text(&mut output, &q.analysis[offset..]);
         for path in &q.analysis_image_paths {
             if !used.contains(&path) {
-                output.push(assets.image(path, "", key_width(path, None))?);
+                output.push(assets.image(path, "", image_width(q, spec, path, None))?);
             }
         }
     }
@@ -660,7 +679,7 @@ mod tests {
             {"id":"a","question_type":"单选题","stem":"函数 $x^2$ 的值为 @。","options":["$1$","$2$","$3$","$4$"],"image_paths":["images/demo.png"],
             "answer":"A","analysis":"第一段。\n\n第二段。","note":"测试备注"},
             {"id":"b","question_type":"解答题","stem":"求解方程 $x^2=4$。"},
-            {"id":"c","question_type":"单选题","stem":"选择对应的图象。", "options":["$1$","[[image:demo.png]]","$3$","$4$"],"image_paths":["images/demo.png"]}
+            {"id":"c","question_type":"单选题","stem":"选择对应的图象。", "options":["$1$","[[image:demo.png|width=50%]]","$3$","$4$"],"image_paths":["images/demo.png"]}
         ])).unwrap();
         let spec = serde_json::from_value(serde_json::json!({
             "title":"试卷","include_analysis":true,"include_note":true,"leave_solution_space":true,
@@ -679,7 +698,8 @@ mod tests {
             .starts_with(b"%PDF-"));
         assert!(compiled.source.contains("images/demo.png"));
         assert!(compiled.source.contains("12.00mm"));
-        assert!(compiled.source.contains(r"\PMOptionCell{B}{\includegraphics"));
+        assert!(compiled.source.contains(r"\PMOptionCell{B}{\PMScaledImage"));
+        assert!(compiled.source.contains(r"}{0.50}{0.16\textheight}"));
         assert!(!compiled.source.contains("第3题图"));
         assert!(compiled.source.contains(r"}\par 第1题图"));
         assert!(!compiled.source.contains(r"}\\par 第1题图"));

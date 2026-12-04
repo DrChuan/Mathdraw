@@ -1,3 +1,4 @@
+import { ToolWindow } from "../../src/ToolWindow";
 import { ambiguousPointPath, appendHybridInput, applyHybridPoint, hybridShapeDefault, hybridSuggestions, pathKinds, withHybridCondition } from './hybridInput';
 import { hybridPointDof } from './hybridGeometry';
 import { hybridProofSignature,hybridStatements, type HybridTarget } from './hybridSolver';
@@ -298,7 +299,7 @@ export function ExpressionPanel({
       <div className="expression-new">
         <label htmlFor="new-definition">＋ {mixed?'新增对象或条件':'新增定义'}</label>
         {busy&&<small role="status">正在计算…</small>}
-        {pathChoice&&<div className="draw-modal-shade"><div className="draw-modal" role="dialog" aria-modal="true" aria-label="选择点的活动范围"
+        {pathChoice&&<ToolWindow title="选择点的活动范围" layout="prompt" onClose={()=>setPathChoice(null)}><div className="draw-modal-shade"><div className="draw-modal" role="dialog" aria-label="选择点的活动范围"
           onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();setPathChoice(null);}}}>
           <h3>选择 {pathChoice.point} 的活动范围</h3>
           <p>射线从 {pathChoice.ends[0]} 出发，经过 {pathChoice.ends[1]}。</p>
@@ -306,8 +307,8 @@ export function ExpressionPanel({
             setPathChoice(null);
             pathChoice.submit(`${pathChoice.point}在${kind}${pathChoice.ends.join(' ')}上`);
           }}>{kind}</button>)}<button onClick={()=>setPathChoice(null)}>取消</button></div>
-        </div></div>}
-        {shape!==null&&<div className="draw-modal-shade"><form className="draw-modal hybrid-shape-confirm" role="dialog" aria-modal="true" aria-label="确认形体顶点" onSubmit={e=>{
+        </div></div></ToolWindow>}
+        {shape!==null&&<ToolWindow title="确认形体顶点" layout="prompt" onClose={()=>setShape(null)}><div className="draw-modal-shade"><form className="draw-modal hybrid-shape-confirm" role="dialog" aria-label="确认形体顶点" onSubmit={e=>{
           e.preventDefault();
           setShape(null);submitNew(shape,source);
         }}>
@@ -315,7 +316,7 @@ export function ExpressionPanel({
             onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();setShape(null);}}}/></label>
           {newProblem&&<p role="alert">{newProblem}</p>}
           <button disabled={busy}>确认</button><button disabled={busy} type="button" onClick={()=>setShape(null)}>取消</button>
-        </form></div>}
+        </form></div></ToolWindow>}
         <div className="command-input">
         {suffix&&<div className="command-ghost" aria-hidden="true"><span>{source}</span><i>{suffix}</i></div>}
         <textarea autoCorrect="off" autoCapitalize="off" spellCheck={false}

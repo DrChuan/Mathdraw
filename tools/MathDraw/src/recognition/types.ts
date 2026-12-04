@@ -9,4 +9,4 @@ export interface RecognizedQuestion {
  mode:ConstraintMode;points:string;segments:string;scopes:Scope[];activeScope:string;
  items:RecognitionItem[];warnings:string[];revision:number;
 }
-export interface RecognitionSettings {region:'beijing'|'singapore';workspace:string;ocrModel:string;model:string;configured:boolean}
+export interface RecognitionSettings {region:'beijing'|'singapore';workspace:string;ocrModel:string;textModel:string;model:string;configured:boolean}

@@ -71,7 +71,11 @@ export function formatQuestionMath(text:string):string {
   if(protectedText){flush();out+=protectedText;at+=protectedText.length;continue;}
   const delimiter=rest.startsWith('$$')?'$$':rest.startsWith('$')?'$':rest.startsWith('\\(')?'\\(':rest.startsWith('\\[')?'\\[':undefined;
   if(delimiter){flush();const close=delimiter==='\\('? '\\)':delimiter==='\\['?'\\]':delimiter;let end=text.indexOf(close,at+delimiter.length);while(end>=0&&text[end-1]==='\\')end=text.indexOf(close,end+close.length);
-   if(end<0){out+=rest;break;}const marker=delimiter==='\\['||delimiter==='$$'?'$$':'$';out+=marker+normalizeMathNotation(text.slice(at+delimiter.length,end))+marker;at=end+close.length;continue;
+   if(end<0){out+=rest;break;}const marker=delimiter==='\\['||delimiter==='$$'?'$$':'$';const source=text.slice(at+delimiter.length,end);
+   const formula=normalizeMathNotation(source);
+   const opening=marker==='$$'&&formula?source.match(/^\s*\r?\n[ \t]*/)?.[0]??'':'';
+   const closing=marker==='$$'&&formula?source.match(/\r?\n[ \t]*$/)?.[0]??'':'';
+   out+=marker+opening+formula+closing+marker;at=end+close.length;continue;
   }
   if(rest.startsWith('\\$')){flush();out+='\\$';at+=2;continue;}
   plain+=text[at++];

@@ -52,7 +52,7 @@ macOS / Windows 本地笔记桌面程序。React、Tauri 2、Rust；应用界面
 
 ## 独立数学绘图 Mathdraw（2026-10-18）
 
-双击 `数学绘图/产物/Mathdraw.app` 即可直接进入绘图；也可使用数学绘图项目中的“启动数学绘图.command”（Windows 为同名 `.cmd`）。不需要打开笔记库。独立版使用自己的恢复草稿与设置；笔记版“工具 → 数学绘图”继续可用，两者共用 `.mathdraw.json` 文件格式。
+双击 `数学绘图/产物/Mathdraw.app` 即可直接进入绘图；日常使用可双击项目根目录的“启动数学工具箱.command”（Windows 为同名 `.cmd`），再从工具箱打开 MathDraw。不需要打开笔记库。独立版使用自己的恢复草稿与设置；笔记版“工具 → 数学绘图”继续可用，两者共用 `.mathdraw.json` 文件格式。
 
 - 选中 x/y 轴可直接作平行线、垂线和交点；轴不进入对象列表。定义中可用 `xAxis`、`yAxis`，引用会保存所用工作平面的身份。隐藏坐标系不会破坏已有构造。选中垂线后，在旁边操作条勾选“显示垂直符号”，图面和导出都会显示直角标记。
 - “方程曲线 → 参数曲线”，或输入 `Parametric(cos(t), sin(t), 0, 2*pi)`。四个参数依次为 x(t)、y(t)、参数起点、终点，支持当前工作平面、LaTeX、关联数值、曲线上的点、指定坐标及求交。
@@ -186,7 +186,8 @@ macOS `.app` 输出：`src-tauri/target/release/bundle/macos/Mindgrove.app`；Ma
 - 原点 O 使用普通点名逻辑，立体模式隐藏坐标轴时仍可显示、拖动、切换点名。旧原点在首次载入新版时恢复默认点名；之后的点名选择正常保存。
 - 点的自动圆点规则：两条或以上可见路径经过，或位于有限线段/向量的端点、射线起点时隐藏；单条路径内部和孤立点显示。无限直线的两个定义点不当作端点。在点属性中可以覆盖为“始终显示/始终隐藏”，随源文件保存；选中手柄不受影响。
 - 新增定义输入命令前两个字母后自动补全，支持定义左侧的命名。唯一匹配显示灰色斜体尾部，Tab 采纳并进入参数括号；多个匹配显示候选列表，可点击或用上下键、Tab/Enter 选择。Esc 先关闭自动提示，中文组词时暂停补全。
-- Windows 打包入口：`数学绘图/打包数学绘图Windows.cmd`；详细说明见 [Windows 打包说明](../scripts/README-windows-packaging.md)。脚本默认生成独立 Mathdraw 的 x64 NSIS 安装 EXE 和程序 EXE，可选择同时打包 Mindgrove。
+- 整套工具箱的 Windows 打包入口为 `数学绘图/打包数学工具箱Windows.cmd`。[Windows 打包说明](../scripts/README-windows-packaging.md)
+- 维护旧版独立 MathDraw 时，可运行 `scripts/build-mathdraw-windows.ps1` 生成 x64 NSIS 安装 EXE 和程序 EXE；该脚本也支持同时打包 Mindgrove。
 
 ### 建系吸附、法向量与截面（0.2.4）
 

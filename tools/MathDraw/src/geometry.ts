@@ -200,6 +200,16 @@ export function unprojectOnPlane(
     ),
   );
 }
+/** Keep spatial dragging responsive even when the workplane is edge-on. */
+export function unprojectForConstraint(screen:Vec2, original:Vec3, doc:DrawingDocument, placement?:{x:Vec3;y:Vec3}):Vec3 {
+  if(placement){
+    const normal=unit(cross(placement.x,placement.y));
+    if(Math.abs(dot(normal,viewRay(doc)))>1e-4)
+      return unprojectOnPlane(screen,original,doc,{id:'',name:'',origin:original,u:placement.x,v:placement.y});
+  }
+  const ray=viewRay(doc),u=unit(cross(ray,Math.abs(ray[2])<.9?[0,0,1]:[1,0,0])),v=cross(ray,u);
+  return unprojectOnPlane(screen,original,doc,{id:'',name:'',origin:original,u,v});
+}
 export function triangleCenter(a: Vec3, b: Vec3, c: Vec3, type: string): Vec3 {
   const u = sub(b, a),
     v = sub(c, a),

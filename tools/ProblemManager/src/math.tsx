@@ -1,7 +1,7 @@
 import { Fragment, type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import katex from "katex";
-import { type ImageContext, type Question, type Target, choice, imagePattern, marker, matchImage, codeWidth, options } from "./domain";
+import { type ImageContext, type Question, type Target, choice, imagePattern, matchImage, displayImageWidth, storedImageWidth, options } from "./domain";
 
 type Segment = { text: string; start: number; end: number; math: boolean; display?: boolean };
 
@@ -168,10 +168,10 @@ function jump(event: MouseEvent<HTMLElement>, offset: number, onJump?: (offset: 
   if (!onJump || !(event.metaKey || event.ctrlKey)) return;
   event.preventDefault();
   if (math) { onJump(offset); return; }
-  const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
+  const doc = event.currentTarget.ownerDocument as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
   const range = doc.caretRangeFromPoint?.(event.clientX, event.clientY);
   if (!range || !event.currentTarget.contains(range.startContainer)) { onJump(offset); return; }
-  const before = document.createRange();
+  const before = doc.createRange();
   before.selectNodeContents(event.currentTarget);
   before.setEnd(range.startContainer, range.startOffset);
   onJump(offset + before.toString().length);
@@ -199,8 +199,16 @@ export function MathText({ text, start = 0, onJump }: { text: string; start?: nu
   if (!text) return <span className="muted">（空）</span>;
   return <>{segments(text).map((part, index, parts) => {
     if (!part.math) {
-      let offset = part.start;
-      return <Fragment key={part.start}>{part.text.split("@").map((value, i) => {
+      // A display already breaks the line. Consume only the source line break at its boundary.
+      const previousDisplay = parts[index - 1]?.display;
+      const leadingBreak = previousDisplay ? part.text.match(/^[ \t]*\r?\n/)?.[0].length ?? 0 : 0;
+      let value = part.text.slice(leadingBreak);
+      if (parts[index + 1]?.display && (!previousDisplay || /[^\s]/.test(value))) {
+        value = value.replace(/\r?\n[ \t]*$/, "");
+      }
+      if (!value) return null;
+      let offset = part.start + leadingBreak;
+      return <Fragment key={part.start}>{value.split("@").map((value, i) => {
         const at = offset;
         offset += value.length + 1;
         return <Fragment key={i}>{i > 0 && <span className="blank" onClick={e => jump(e, start + at - 1, onJump, true)} />}
@@ -233,6 +241,7 @@ export function QuestionImage({ path, context, width, thumb = false }: {
 }) {
   const local = context.files?.[path];
   const [loaded, setLoaded] = useState("");
+  const [size, setSize] = useState<{ src: string; width: number }>();
   useEffect(() => {
     setLoaded("");
     if (local) return;
@@ -249,8 +258,14 @@ export function QuestionImage({ path, context, width, thumb = false }: {
   }, [local, path, context.imageCommand]);
   const src = local || loaded;
   if (!src) return null;
-  return <img className={thumb ? "thumbnail" : "question-image"} src={src} alt="题目配图"
-    style={thumb || width == null ? undefined : { width: `${width}%`, maxHeight: "none" }} />;
+  if (thumb || width == null) {
+    return <img className={thumb ? "thumbnail" : "question-image"} src={src} alt="题目配图" />;
+  }
+  return <div className="scaled-question-image">
+    <img key={src} className="question-image" src={src} alt="题目配图"
+      onLoad={event => setSize({ src, width: event.currentTarget.naturalWidth })}
+      style={{ width: size?.src === src ? size.width * width / 100 : undefined }} />
+  </div>;
 }
 
 export function Analysis({ q, context, onJump }: { q: Question; context: ImageContext; onJump?: (offset: number) => void }) {
@@ -264,12 +279,12 @@ export function Analysis({ q, context, onJump }: { q: Question; context: ImageCo
     const path = matchImage(code, q.analysis_image_paths, context.keys);
     if (!path) continue;
     used.add(path);
-    const width = codeWidth(code) ?? q.image_widths[marker(context.keys[path])];
+    const width = displayImageWidth(code, path, context.keys, q.image_widths);
     nodes.push(<QuestionImage key={`img-${at}`} path={path} width={width} context={context} />);
   }
   if (offset < q.analysis.length) nodes.push(<MathText key={`text-${offset}`} text={q.analysis.slice(offset)} start={offset} onJump={onJump} />);
   for (const path of q.analysis_image_paths) {
-    if (!used.has(path)) nodes.push(<QuestionImage key={path} path={path} context={context} width={q.image_widths[marker(context.keys[path])]} />);
+    if (!used.has(path)) nodes.push(<QuestionImage key={path} path={path} context={context} width={storedImageWidth(path, context.keys, q.image_widths)} />);
   }
   return nodes.length ? <>{nodes}</> : <MathText text="" />;
 }
@@ -285,7 +300,7 @@ function IllustratedText({ text, q, context, onJump }: {
     const at = code.index;
     if (at > offset) nodes.push(<MathText key={offset} text={text.slice(offset, at)} start={offset} onJump={onJump} />);
     nodes.push(<QuestionImage key={at} path={path} context={context}
-      width={codeWidth(code) ?? q.image_widths[marker(context.keys[path])]} />);
+      width={displayImageWidth(code, path, context.keys, q.image_widths)} />);
     offset = at + code[0].length;
   }
   if (!nodes.length || offset < text.length) nodes.push(<MathText key={offset} text={text.slice(offset)} start={offset} onJump={onJump} />);
@@ -320,7 +335,7 @@ function QuestionOptions({ q, context, onJump, aligned }: {
     });
     observer.observe(element);
     let active = true;
-    void document.fonts.ready.then(() => { if (active) measure(); });
+    void element.ownerDocument.fonts.ready.then(() => { if (active) measure(); });
     return () => { active = false; observer.disconnect(); };
   }, [aligned, illustrated, q.options]);
 
@@ -347,8 +362,8 @@ export function QuestionContent({ q, context, details, onJump, omitEmpty = false
   }
   return <div className="question-text">
     <div>{stemPrefix}<IllustratedText text={q.stem} q={q} context={context} onJump={at("stem")} /></div>
-    {q.image_paths.filter(path => !used.has(path) && !context.imageCommand).map((path, i) => <QuestionImage key={`${path}-${i}`} path={path} context={context}
-      width={q.image_widths[marker(context.keys[path])]} />)}
+    {q.image_paths.filter(path => !used.has(path)).map((path, i) => <QuestionImage key={`${path}-${i}`} path={path} context={context}
+      width={storedImageWidth(path, context.keys, q.image_widths)} />)}
     {choice(q.question_type) && q.options.some(option => option.trim()) &&
       <QuestionOptions q={q} context={context} onJump={onJump} aligned={!!stemPrefix} />}
     {details && (answer || analysis || note) && <div className="question-details">

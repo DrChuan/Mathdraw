@@ -36,21 +36,26 @@
 .toolbox-update-actions button:disabled { opacity: .55; cursor: wait; }
 .toolbox > header h1 { min-width: 0; overflow-wrap: anywhere; }
 .toolbox > header > span { white-space: nowrap; }
+.toolbox-footer { display: grid; gap: 4px; margin-top: 13px; }
+.toolbox-quote {
+  min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: #516377; font-size: 12px; line-height: 18px; text-align: center;
+}
 .toolbox-founders {
   display: flex; align-items: center; justify-content: center; gap: 9px;
-  min-height: 34px; margin-top: 13px;
+  min-height: 34px;
 }
 .toolbox-founders img { display: block; object-fit: contain; }
-.toolbox-rename {
+.toolbox-settings {
   width: min(calc(100% - 36px), 410px); padding: 18px; border: 1px solid #d9e1eb;
   border-radius: 12px; background: #fff; color: inherit; box-shadow: 0 12px 30px #17263a30;
 }
-.toolbox-rename::backdrop { background: #17263a70; }
-.toolbox-rename form { display: grid; gap: 12px; }
-.toolbox-rename h2 { margin: 0; font-size: 18px; }
-.toolbox-rename label { display: grid; gap: 6px; font-size: 13px; }
-.toolbox-rename input {
+.toolbox-settings::backdrop { background: #17263a70; }
+.toolbox-settings form { display: grid; gap: 12px; }
+.toolbox-settings h2 { margin: 0; font-size: 18px; }
+.toolbox-settings label { display: grid; gap: 6px; font-size: 13px; }
+.toolbox-settings input {
   width: 100%; min-width: 0; padding: 8px 9px; border: 1px solid #b9c9df;
   border-radius: 6px; background: white; color: inherit; font: inherit;
 }
-.toolbox-rename .toolbox-status { margin: 0; }
+.toolbox-settings .toolbox-status { margin: 0; }

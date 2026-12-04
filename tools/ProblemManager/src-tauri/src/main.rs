@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[path = "../../../src-tauri/src/tool_window.rs"]
+mod tool_window;
 
 mod backup;
 mod export;
@@ -46,7 +48,6 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
                 &[
                     ("question-new", "新建题目", Some("CmdOrCtrl+N")),
                     ("question-search", "搜索题目", Some("CmdOrCtrl+F")),
-                    ("question-ocr", "识别题目图片…", None),
                     ("question-backup", "备份题库…", None),
                     ("question-restore", "恢复题库…", None),
                 ],
@@ -57,7 +58,8 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
 }
 
 fn main() {
-    let context = tauri::generate_context!();
+    let mut context = tauri::generate_context!();
+    let windows = tool_window::defer_configured_windows(&mut context);
     toolbox_identity::set_application_identity(&context.config().identifier);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -66,7 +68,7 @@ fn main() {
         .menu(desktop_menu)
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if toolbox_menu::handle_theme(app, id) {
+            if toolbox_menu::handle_recognition(app, id) || toolbox_menu::handle_theme(app, id) {
                 return;
             }
             if let Some(window) = app.get_webview_window("main") {
@@ -79,7 +81,7 @@ fn main() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             app.manage(toolbox_lifecycle::tool_guard(app.handle()).map_err(std::io::Error::other)?);
             match library::Store::open(app.handle()) {
                 Ok(store) => {
@@ -93,9 +95,13 @@ fn main() {
                         .show(move |_| handle.exit(1));
                 }
             }
+            tool_window::create_configured_windows(app, &windows)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            tool_window::destroy_tool_window,
+            tool_window::focus_tool_window,
+            tool_window::resize_tool_window,
             toolbox_menu::toolbox_theme,
             toolbox_menu::toolbox_theme_seed,
             library::load_library,

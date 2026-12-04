@@ -1,18 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { formatDuration, questionTimes, transferTiming, type QuestionTiming } from "./paper-timeline";
 import type { Paper } from "./papers";
 import { Modal } from "../../ProblemManager/src/ui";
 
 const limit = 2 * 60 * 60 * 1000;
 export const defaultNumbers = Array.from({ length: 19 }, (_, i) => i + 1);
 export type TrainingTarget = { paper: Paper } | { title: string };
-
-export function formatDuration(ms: number, countdown = false) {
-  const seconds = countdown ? Math.ceil(ms / 1000) : Math.floor(ms / 1000);
-  const minutes = Math.floor(seconds / 60);
-  const rest = String(seconds % 60).padStart(2, "0");
-  if (!countdown && minutes < 60) return `${minutes}:${rest}`;
-  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}:${rest}`;
-}
 
 export function TimeTransfer({ numbers, times, move }: {
   numbers: number[]; times: Record<number, number>;
@@ -28,6 +21,7 @@ export function TimeTransfer({ numbers, times, move }: {
 
   return <details className="time-transfer">
     <summary>手动编辑耗时</summary>
+    <p className="muted">有时间轴时，从原题最后一段往前扣减，转移后保留原时间位置。</p>
     <div className="row wrap">
       <label>从哪题扣减<select value={source ?? ""} onChange={e => {
         const number = Number(e.target.value) || undefined;
@@ -63,16 +57,17 @@ export function TimeTransfer({ numbers, times, move }: {
 
 export function PaperTraining({ papers, selected, close, finish }: {
   papers: Paper[]; selected?: Paper; close: () => void;
-  finish: (target: TrainingTarget, times: Record<number, number>) => void;
+  finish: (target: TrainingTarget, timeline: QuestionTiming[], resume: () => void) => void;
 }) {
   const [id, setId] = useState(selected?.id ?? "");
   const [title, setTitle] = useState("");
   const [phase, setPhase] = useState<"ready" | "running" | "paused" | "finished">("ready");
   const [elapsed, setElapsed] = useState(0);
-  const [times, setTimes] = useState<Record<number, number>>({});
-  const [history, setHistory] = useState<{ kind: "click" | "transfer"; times: Record<number, number>; checkpoint: number }[]>([]);
+  const [timeline, setTimeline] = useState<QuestionTiming[]>([]);
+  const times = questionTimes(timeline);
+  const [history, setHistory] = useState<{ kind: "click" | "transfer"; timeline: QuestionTiming[] }[]>([]);
   const [discard, setDiscard] = useState(false);
-  const clock = useRef({ accrued: 0, started: 0, checkpoint: 0 });
+  const clock = useRef({ accrued: 0, started: 0 });
   const paper = papers.find(item => item.id === id);
   const trainingTitle = title.trim();
   const numbers = paper ? [...new Set(paper.rows.map(row => row.number))] : defaultNumbers;
@@ -107,28 +102,26 @@ export function PaperTraining({ papers, selected, close, finish }: {
     }
   }
 
+  const checkpoint = timeline.at(-1)?.end_ms ?? 0;
+
   function mark(number: number) {
     if (phase !== "running") return;
     const time = activeTime();
-    const checkpoint = clock.current.checkpoint;
-    const delta = time - checkpoint;
-    if (delta <= 0) return;
-    setHistory(previous => [...previous, { kind: "click", times, checkpoint }]);
-    clock.current.checkpoint = time;
+    if (time <= checkpoint) return;
+    setHistory(previous => [...previous, { kind: "click", timeline }]);
     setElapsed(time);
-    setTimes(previous => ({ ...previous, [number]: (previous[number] ?? 0) + delta }));
+    setTimeline(previous => [...previous, { number, end_ms: time }]);
   }
 
   function transfer(source: number, target: number, keep: number) {
-    setHistory(previous => [...previous, { kind: "transfer", times, checkpoint: clock.current.checkpoint }]);
-    setTimes({ ...times, [source]: keep, [target]: (times[target] ?? 0) + times[source] - keep });
+    setHistory(previous => [...previous, { kind: "transfer", timeline }]);
+    setTimeline(transferTiming(timeline, source, target, times[source] - keep));
   }
 
   const last = history.at(-1);
   function undo() {
     if (!last) return;
-    clock.current.checkpoint = last.checkpoint;
-    setTimes(last.times);
+    setTimeline(last.timeline);
     setElapsed(activeTime());
     setHistory(previous => previous.slice(0, -1));
   }
@@ -138,13 +131,16 @@ export function PaperTraining({ papers, selected, close, finish }: {
       stopClock();
       setPhase("finished");
     }
-    finish(paper ? { paper } : { title: trainingTitle }, times);
+    finish(paper ? { paper } : { title: trainingTitle }, timeline, () => {
+      clock.current.started = performance.now();
+      setPhase("running");
+    });
   }
 
   const expired = elapsed >= limit;
-  const pending = elapsed - clock.current.checkpoint;
+  const pending = elapsed - checkpoint;
   const cancel = () => phase === "ready" ? close() : setDiscard(true);
-  return <Modal title="定时训练" onClose={cancel} wide>
+  return <Modal title="定时训练" layout="training" onClose={cancel}>
     <div className="modal-content training-content">
       {phase === "ready" ? <>
         <label>训练试卷
@@ -162,7 +158,7 @@ export function PaperTraining({ papers, selected, close, finish }: {
       <p className="muted">{phase === "finished" ? "已交卷，等待录入分数。" :
         expired ? "时间到。可以把最后一段时间记到对应题号，再完成答卷。" :
         phase === "paused" ? "已暂停。倒计时和单题耗时都已暂停。" :
-        "做完一题就点题号，将上一计时点以来的时间记入该题。再次点击同一题会累加耗时。"}</p>
+        "做完或暂时离开一题时，点击这道题的题号，记下上一计时点以来的时间。回头再做时可以分段记录。"}</p>
       {phase !== "ready" && phase !== "finished" &&
         <p className="muted">本段待分配时间 {formatDuration(pending)}。交卷时只保存已记到题号的时间。</p>}
       <div className="training-grid">

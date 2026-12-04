@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { checkGitee } from "./gitee-release.mjs";
 import { listGithubReleases } from "./github-release.mjs";
 
 const args = process.argv.slice(2);
@@ -87,7 +86,7 @@ function checkpoint(state) {
   }
 }
 
-async function preflight({ version, prepared }, resume) {
+function preflight({ version, prepared }, resume) {
   if (!prepared) {
     if (process.platform !== "darwin") throw new Error("整套构建请在 macOS 构建机运行。");
     if (!process.env.TAURI_SIGNING_PRIVATE_KEY && !process.env.TAURI_SIGNING_PRIVATE_KEY_PATH
@@ -111,12 +110,11 @@ async function preflight({ version, prepared }, resume) {
   if (existing && (!resume || (!existing.draft && !prepared))) {
     throw new Error(`工具箱版本 ${version} 已有发布记录，不能重新构建覆盖`);
   }
-  await checkGitee();
 }
 
 async function interactiveRelease() {
   if (!existsSync(join(app, "src-tauri/tauri.toolbox.conf.json"))) throw new Error("找不到工具箱源码");
-  if (!process.stdin.isTTY) throw new Error("请双击「发布Mathdraw.command」，在终端中选择版本");
+  if (!process.stdin.isTTY) throw new Error("请双击「发布数学工具箱.command」，在终端中选择版本");
   mkdirSync(cache, { recursive: true });
   let lock;
   let rl;
@@ -156,13 +154,13 @@ async function interactiveRelease() {
       if (!["1", "2", "3"].includes(choice)) throw new Error("请输入 1、2、3 或 0");
       const version = versions[Number(choice) - 1];
       const notes = (await rl.question("更新说明（可留空）：")).trim() || `数学工具箱 ${version}。四个工具随工具箱一起更新。`;
-      const answer = (await rl.question(`构建、签名并公开发布工具箱 ${version} 到 GitHub 和 Gitee？[y/N]：`)).trim().toLowerCase();
+      const answer = (await rl.question(`构建、签名并公开发布工具箱 ${version} 到 GitHub？[y/N]：`)).trim().toLowerCase();
       if (answer !== "y" && answer !== "yes") return;
       state = { from: current, version, notes, prepared: false };
     }
     rl.close();
     rl = undefined;
-    await preflight(state, resume);
+    preflight(state, resume);
     checkpoint(state);
     switchVersion(state.from, state.version);
     if (!state.prepared) {
@@ -173,7 +171,7 @@ async function interactiveRelease() {
     }
     run("publish-toolbox.mjs", "--prepared", "--publish", "--notes", state.notes);
     rmSync(pending, { force: true });
-    console.log(`数学工具箱 ${state.version} 已发布并同步 Gitee。`);
+    console.log(`数学工具箱 ${state.version} 已发布到 GitHub：https://github.com/${repo}/releases/tag/toolbox-v${state.version}`);
   } catch (error) {
     console.error(`发布未完成：${error.message}`);
     if (existsSync(pending)) console.error("再次双击发布脚本即可继续同一版本。");

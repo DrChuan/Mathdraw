@@ -1,16 +1,19 @@
+import { hasToolWindows, ToolWindow } from "../../src/ToolWindow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  choice, imagePattern, matchImage, basketQuestions, bookQuestionTypes, chapterNodes, currentBasket, descendants, errorText, filteredQuestions, newFilters,
+  analysisStatus, basketQuestions, bookQuestionTypes, currentBasket, descendants, errorText, filteredQuestions, inKnowledgeBranch, libraryKnowledgeTree, newFilters,
   newQuestion, questionTypes, sorts, title, toggleValue, uid,
   type Basket, type BasketCollection, type Book, type ImageContext, type ImageFiles, type Library, type Question, type Snapshot, type Sort,
 } from "./domain";
 import { MathText, QuestionContent } from "./math";
-import { Check, Icon, KnowledgeTree, Modal, Stars, type Ask } from "./ui";
-import { Editor, dirty, finalQuestion, initialExpanded, makeDraft, MethodTags, type Draft, type MethodAction } from "./editor";
+import { Check, Icon, KnowledgeExpansion, KnowledgeTree, Modal, Stars, type Ask } from "./ui";
+import { Editor, dirty, finalQuestion, makeDraft, MethodTags, type Draft, type MethodAction } from "./editor";
+import { KnowledgeEditor } from "./knowledge";
 import { Recognition } from "./recognition";
+import { useRecognitionMenu } from "../../src/useRecognitionMenu";
 import { ALL_CHAPTERS, UNFILED, BookDirectory, bookOutline, chapterBranch, type DirectoryAction } from "./books";
 import { PaperWorkspace } from "../../PaperManager/src/papers";
 import { ExportDialog } from "./export";
@@ -26,7 +29,7 @@ const legacyThemeKey = "pm-theme-color";
 
 function Prompt({ request }: { request: AskState }) {
   const [value, setValue] = useState(request.initial ?? "");
-  return <Modal title={request.title} onClose={() => request.finish()}>
+  return <Modal title={request.title} layout="prompt" onClose={() => request.finish()}>
     <form onSubmit={e => { e.preventDefault(); request.finish(request.initial === undefined ? request.buttons[0][0] : value); }}>
       <div className="modal-content">
         {request.text && <p>{request.text}</p>}
@@ -55,8 +58,11 @@ function App() {
   const [detail, setDetail] = useState<string[]>([]);
   const [prompt, setPrompt] = useState<AskState>();
   const [recognition, setRecognition] = useState(false);
+  const [recognitionFocus, setRecognitionFocus] = useState(0);
+  useRecognitionMenu(() => { setRecognition(true); setRecognitionFocus(value => value + 1); });
   const [baskets, setBaskets] = useState(false);
   const [bookManager, setBookManager] = useState(false);
+  const [knowledgeManager, setKnowledgeManager] = useState(false);
   const [directoryManager, setDirectoryManager] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -98,7 +104,7 @@ function App() {
     void window.listen<string>("question-menu-action", ({ payload }) => questionMenu.current(payload))
       .then(own).catch(report);
     function key(e: KeyboardEvent) {
-      if (!(e.metaKey || e.ctrlKey) || document.querySelector("dialog[open]")) return;
+      if (!(e.metaKey || e.ctrlKey) || hasToolWindows()) return;
       if (e.key.toLowerCase() === "n") {
         e.preventDefault();
         newAction.current();
@@ -125,6 +131,8 @@ function App() {
   const confirm = async (title: string, text: string) => await ask({ title, text, buttons: [["yes", "确定"]] }) === "yes";
   const name = async (title: string, initial = "") => (await ask({ title, initial, buttons: [["apply", "确定"]] }))?.trim();
   const lib = snapshot?.library;
+  const knowledge = useMemo(() => libraryKnowledgeTree(lib), [lib]);
+  const knowledgeOrder = useMemo(() => new Map(knowledge.flatMap(descendants).map((path, index) => [path, index])), [knowledge]);
   const book = lib?.books.find(book => book.id === bookId);
   const collection = book ?? lib;
   const filters = book ? bookFilters : generalFilters;
@@ -141,8 +149,8 @@ function App() {
     const branch = chapter && chapterBranch(outline, chapter.id);
     const questions = branch ? scopedQuestions.filter(q => q.chapter_id && branch.has(q.chapter_id))
       : book && chapterId === UNFILED ? scopedQuestions.filter(q => !q.chapter_id) : scopedQuestions;
-    return filteredQuestions(questions, filters, bookOrder);
-  }, [scopedQuestions, filters, book, chapter, chapterId, bookOrder, outline]);
+    return filteredQuestions(questions, filters, bookOrder, knowledgeOrder);
+  }, [scopedQuestions, filters, book, chapter, chapterId, bookOrder, outline, knowledgeOrder]);
   const exportQuestions = browseLibrary ? basketQuestions(browseLibrary) : [];
   const context: ImageContext = { keys: snapshot?.image_keys ?? {} };
 
@@ -172,7 +180,7 @@ function App() {
   useEffect(() => {
     let active = true;
     const refresh = () => {
-      if (!draft && !working.current) void invoke<Snapshot>("load_library").then(next => {
+      if (!draft && !knowledgeManager && !working.current) void invoke<Snapshot>("load_library").then(next => {
         if (active && !working.current) setSnapshot(next);
       }, error => { if (active) report(error); });
     };
@@ -181,7 +189,7 @@ function App() {
       active = false;
       window.removeEventListener("focus", refresh);
     };
-  }, [draft]);
+  }, [draft, knowledgeManager]);
 
   const libraryQuestionIds = useMemo(() => new Set(lib?.questions.map(q => q.id)), [lib]);
   async function addPaperQuestion(q: Question) {
@@ -193,14 +201,7 @@ function App() {
         return;
       }
       const library = structuredClone(current.library);
-      const paths = new Set<string>();
-      for (const text of [q.stem, ...(choice(q.question_type) ? q.options : [])]) {
-        for (const code of text.matchAll(imagePattern())) {
-          const path = matchImage(code, q.image_paths, {});
-          if (path) paths.add(path);
-        }
-      }
-      const image_paths = [...paths];
+      const image_paths = [...new Set(q.image_paths)];
       const images: ImageFiles = {};
       for (const path of new Set([...image_paths, ...q.analysis_image_paths])) {
         if (!current.image_keys[path]) images[path] = await invoke<string>("read_paper_image", { path });
@@ -227,18 +228,22 @@ function App() {
   }
 
   async function canLeave() {
-    if (working.current || exporting || recognition || asks.current) return false;
+    if (working.current || exporting || recognition || knowledgeManager || asks.current) return false;
     if (!draft || !dirty(draft)) return true;
     const action = await ask({ title: "未保存的更改", text: "这道题有尚未保存的修改。",
       buttons: [["save", "保存并离开"], ["discard", "放弃修改"]] });
     return action === "discard" || action === "save" && await saveDraft();
   }
+  async function closeEditor() {
+    if (await canLeave()) setDraft(null);
+  }
   async function navigate(next: "browse" | "overview", q?: Question, existing = false) {
+    if (!q) { setView(next); return; }
     if (!await canLeave()) return;
     setView(next);
     setDraft(q ? makeDraft(q, context.keys, existing) : null);
   }
-  closeCheck.current = () => showPapers && document.querySelector("dialog[open]") ? Promise.resolve(false) : canLeave();
+  closeCheck.current = () => showPapers && hasToolWindows() ? Promise.resolve(false) : canLeave();
   const questionInScope = () => ({
     ...newQuestion(),
     book_id: book?.id,
@@ -278,6 +283,33 @@ function App() {
       }
     })();
   };
+
+  function openKnowledgeEditor() {
+    setStatus("");
+    setKnowledgeManager(true);
+  }
+
+  async function saveKnowledge(paths: string[], changes: Map<string, string | undefined>) {
+    const remap = (tags: string[]) => [...new Set(tags.flatMap(tag => {
+      const next = changes.has(tag) ? changes.get(tag) : tag;
+      return next === undefined ? [] : [next];
+    }))];
+    if (!await mutate(library => {
+      library.local_knowledge_paths = paths;
+      for (const q of library.questions) q.knowledge_tags = remap(q.knowledge_tags);
+    })) return;
+    setDraft(current => {
+      if (!current) return current;
+      const [original, codes]: [Question, string] = JSON.parse(current.baseline);
+      original.knowledge_tags = remap(original.knowledge_tags);
+      return { ...current, baseline: JSON.stringify([original, codes]),
+        q: { ...current.q, knowledge_tags: remap(current.q.knowledge_tags) } };
+    });
+    setGeneralFilters(current => ({ ...current, knowledge: remap(current.knowledge) }));
+    setBookFilters(current => ({ ...current, knowledge: remap(current.knowledge) }));
+    setExpanded(remap);
+    setKnowledgeManager(false);
+  }
 
   function enterBook(id: string) {
     setBookId(id);
@@ -370,7 +402,8 @@ function App() {
     setFilters(old => ({ ...old, ...change }));
     if (scroll.current) scroll.current.scrollTop = 0;
   }
-  const hasFilters = !!filters.text || filters.types.length !== types.length || !!filters.knowledge.length || !!filters.methods.length;
+  const hasFilters = !!filters.text || filters.types.length !== types.length || !!filters.knowledge.length ||
+    !!filters.methods.length || filters.onlyUnfinishedAnalysis;
   const sectionTitle = book ? chapter?.title ?? (chapterId === UNFILED ? "未归入目录" : "全书") : bookName;
   const resultCount = book ? `${results.length} 条` : `${results.length} 道题`;
   const totalCount = book ? `${scopedQuestions.length} 条` : `${scopedQuestions.length} 道题`;
@@ -384,11 +417,10 @@ function App() {
   };
 
   questionMenu.current = action => {
-    if (showPapers || document.querySelector("dialog[open]")) return;
+    if (showPapers || hasToolWindows()) return;
     if (action === "new") newAction.current();
     if (action === "search") { search.current?.focus(); search.current?.select(); }
     if (!lib || working.current) return;
-    if (action === "ocr") setRecognition(true);
     if (action === "backup") void perform(async () => {
       const saved = await invoke<string | null>("backup_library");
       if (saved) report(`题库已备份到 ${saved}`);
@@ -399,13 +431,6 @@ function App() {
   return <div className="app">
     {showPapers ? <header className="topbar">
       <div className="app-brand"><span className="brand-mark"><Icon name="book" /></span><strong>套卷管理</strong></div>
-    </header> : draft ? <header className="topbar editor-topbar">
-      <button className="quiet" disabled={busy} onClick={() => void navigate("browse")}><Icon name="back" /> 返回题库</button>
-      <span className="header-divider" />
-      <div className="editor-title"><strong>{draft.existing ? "编辑题目" : "新建题目"}</strong><span>{bookName}</span></div>
-      {dirty(draft) && <span className="draft-state">未保存</span>}
-      <span className="spacer" />
-      <button disabled={busy} className="primary" onClick={() => void saveDraft()}>{busy ? "正在保存…" : "保存并返回"}</button>
     </header> : <header className="topbar">
       <div className="app-brand"><span className="brand-mark"><Icon name="book" /></span><strong>数学题库</strong></div>
       <span className="header-divider" />
@@ -424,10 +449,7 @@ function App() {
       <button className="primary" disabled={!lib || busy} onClick={() => newAction.current()}><Icon name="plus" /> 新建题目</button>
     </header>}
     {showPapers ? <PaperWorkspace add={addPaperQuestion} addedIds={libraryQuestionIds} busy={busy} report={report} /> :
-    !snapshot || !lib || !basket ? <div className="empty">{status || "正在打开题库…"}</div> : draft ?
-      <Editor key={draft.q.id} draft={draft} update={setDraft} keys={snapshot.image_keys} methods={lib.method_tag_library}
-        manage={manage} report={report} recognize={() => setRecognition(true)} book={book} outline={outline} />
-    : <div className="workspace">
+    !snapshot || !lib || !basket ? <div className="empty">{status || "正在打开题库…"}</div> : <div className="workspace">
       <aside className="sidebar scroll">
         <nav className="workspace-nav" aria-label="工作区">
           <button className={view === "browse" ? "active" : ""} aria-current={view === "browse" ? "page" : undefined} onClick={() => void navigate("browse")}>
@@ -444,12 +466,14 @@ function App() {
           <BookDirectory key={book.id} book={book} selected={chapterId} onSelect={selectChapter} />
         </section> : <section>
           <div className="row sidebar-heading"><h2>知识点</h2><span className="spacer" />
-            <button className="quiet small" onClick={() => setExpanded(expanded.length ? [] : initialExpanded)}>
-              {expanded.length ? "收起全部" : "展开全部"}
-            </button>
+            <button className="quiet small" disabled={busy} aria-label="编辑知识点" onClick={openKnowledgeEditor}>编辑</button>
           </div>
-          <input type="search" aria-label="搜索知识点" placeholder="查找知识点" value={query} onChange={e => setQuery(e.target.value)} />
-          <KnowledgeTree selected={filters.knowledge} change={knowledge => { updateFilters({ knowledge }); setView("browse"); }} cascade
+          <KnowledgeExpansion collapse={() => setExpanded([])} expand={() => setExpanded([...knowledgeOrder.keys()])} />
+          <input type="search" aria-label="搜索知识点" placeholder="查找知识点" value={query} onChange={e => {
+            setQuery(e.target.value);
+            if (e.target.value.trim()) setExpanded([...knowledgeOrder.keys()]);
+          }} />
+          <KnowledgeTree nodes={knowledge} selected={filters.knowledge} change={knowledge => { updateFilters({ knowledge }); setView("browse"); }} cascade
             query={query} expanded={expanded} setExpanded={setExpanded} />
         </section>}
         <details className="sidebar-section">
@@ -467,8 +491,8 @@ function App() {
           const count = scopedQuestions.filter(q => q.chapter_id && branch.has(q.chapter_id)).length;
           return <button className="overview-row" key={chapter.id} style={{ paddingInlineStart: Math.min(depth, 8) * 12 }}
             onClick={() => { setBookFilters(newFilters(true)); selectChapter(chapter.id); }}><span>{chapter.title}</span><b>{count}</b></button>;
-        }) : chapterNodes.map(chapter => {
-          const count = scopedQuestions.filter(q => q.knowledge_tags.some(tag => tag.startsWith(chapter.path))).length;
+        }) : knowledge.flatMap(root => root.children ?? [root]).map(chapter => {
+          const count = scopedQuestions.filter(q => q.knowledge_tags.some(tag => inKnowledgeBranch(tag, chapter.path))).length;
           return count > 0 && <button className="overview-row" key={chapter.path} onClick={() => {
             setFilters({ ...newFilters(), sort: filters.sort, knowledge: descendants(chapter) }); setQuery(""); setView("browse");
           }}><span>{chapter.path}</span><b>{count}</b></button>;
@@ -509,6 +533,9 @@ function App() {
             {types.map(type => <button key={type} className="filter-chip"
               aria-pressed={filters.types.length !== types.length && filters.types.includes(type)}
               onClick={() => updateFilters({ types: filters.types.length === types.length ? [type] : toggleValue(filters.types, type) })}>{type}</button>)}
+            <button className="filter-chip" aria-pressed={filters.onlyUnfinishedAnalysis}
+              title="包括解析为空及手动标记为未写完的题目"
+              onClick={() => updateFilters({ onlyUnfinishedAnalysis: !filters.onlyUnfinishedAnalysis })}>未写解析</button>
             {hasFilters && <button className="quiet small clear-filters" onClick={() => updateFilters({ ...newFilters(!!book), sort: filters.sort })}>清除筛选</button>}
           </div>
         </div>
@@ -518,11 +545,13 @@ function App() {
               const inBasket = basket.question_ids.includes(q.id);
               const showingDetails = detail.includes(q.id);
               const tags = [...q.knowledge_tags, ...q.method_tags];
+              const status = analysisStatus(q);
               return <article className="question-card" key={q.id}>
                 <header className="card-header">
                   <span className="number">{String(i + 1).padStart(2, "0")}</span>
                   <div className="card-identity">
                     <span className="type">{q.question_type}</span>
+                    {status && <span className="analysis-status">{status}</span>}
                     <div className="metadata"><Stars value={q.difficulty} />
                       {q.source && <span title={q.source}>{q.source}</span>}
                       <time dateTime={q.created_at}>{q.created_at}</time>
@@ -555,10 +584,25 @@ function App() {
         </main>}
       </div>}
     <footer className="statusbar"><span role="status">{status || "题库已打开"}</span><span title={snapshot?.location}>{snapshot?.location}</span></footer>
-    {recognition && <Recognition close={() => setRecognition(false)} use={text => void applyRecognition(text)} />}
+    {recognition && <Recognition focusRequest={recognitionFocus} close={() => setRecognition(false)} use={!showPapers && lib && !busy ? text => void applyRecognition(text) : undefined} />}
     {baskets && browseLibrary && <BasketDialog library={browseLibrary} busy={busy} ask={ask} mutate={mutateBaskets} report={report}
       close={() => setBaskets(false)} openExport={() => { setBaskets(false); setExporting(true); }} />}
     {exporting && basket && <ExportDialog questions={exportQuestions} context={context} basketName={basket.name} close={() => setExporting(false)} report={report} />}
+    {!showPapers && draft && snapshot && lib && <ToolWindow layout="workspace" title={draft.existing ? "编辑题目" : "新建题目"} onClose={() => void closeEditor()}>
+      <div className="app">
+        <header className="topbar editor-topbar">
+      <button className="quiet" disabled={busy} onClick={() => void closeEditor()}><Icon name="back" /> 返回题库</button>
+      <span className="header-divider" />
+      <div className="editor-title"><strong>{draft.existing ? "编辑题目" : "新建题目"}</strong><span>{bookName}</span></div>
+      {dirty(draft) && <span className="draft-state">未保存</span>}
+      <span className="spacer" />
+      <button disabled={busy} className="primary" onClick={() => void saveDraft()}>{busy ? "正在保存…" : "保存并返回"}</button>
+    </header>
+        <Editor key={draft.q.id} draft={draft} update={setDraft} keys={snapshot.image_keys} methods={lib.method_tag_library}
+        knowledge={knowledge} editKnowledge={openKnowledgeEditor} manage={manage} report={report} recognize={() => setRecognition(true)} book={book} outline={outline} />
+
+      </div>
+    </ToolWindow>}
     {bookManager && lib && <Modal title="管理书籍题库" onClose={() => setBookManager(false)}>
       <div className="modal-content">
         {!lib.books.length && <p className="muted">还没有书籍题库。</p>}
@@ -592,6 +636,8 @@ function App() {
         <button className="primary" onClick={() => setDirectoryManager(false)}>完成</button>
       </footer>
     </Modal>}
+    {knowledgeManager && <KnowledgeEditor tree={knowledge} status={status} busy={busy}
+      close={() => { if (!working.current) setKnowledgeManager(false); }} save={saveKnowledge} />}
     {prompt && <Prompt request={prompt} />}
   </div>;
 }

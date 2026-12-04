@@ -7,7 +7,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::Write,
     path::{Component, Path, PathBuf},
-    sync::Mutex,
+    sync::{LazyLock, Mutex},
 };
 use tauri::{Manager, State};
 
@@ -41,6 +41,8 @@ pub struct Question {
     pub options: Vec<String>,
     pub answer: String,
     pub analysis: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub analysis_incomplete: bool,
     pub note: String,
     pub knowledge_tags: Vec<String>,
     pub method_tags: Vec<String>,
@@ -114,6 +116,8 @@ pub struct Library {
     pub questions: Vec<Question>,
     pub baskets: Vec<Basket>,
     pub active_basket_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_knowledge_paths: Option<Vec<String>>,
     pub method_tag_library: Vec<String>,
     pub learning_tag_library: Vec<String>,
     pub vmware_profile: Value,
@@ -122,13 +126,27 @@ pub struct Library {
     pub extra: BTreeMap<String, Value>,
 }
 
+static DEFAULT_KNOWLEDGE_PATHS: LazyLock<Vec<String>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../src/default-knowledge.json"))
+        .expect("有效的内置知识点树")
+});
+
+pub fn default_knowledge_paths() -> &'static [String] {
+    &DEFAULT_KNOWLEDGE_PATHS
+}
+
 impl Library {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        Self::parse_with_knowledge_cleanup(bytes).map(|(library, _)| library)
+    }
+
+    fn parse_with_knowledge_cleanup(bytes: &[u8]) -> Result<(Self, bool)> {
         let mut value: Value = serde_json::from_slice(bytes).map_err(error)?;
         if value.is_array() {
             value = serde_json::json!({"questions":value});
         }
         let object = value.as_object_mut().ok_or("题库格式无效")?;
+        let had_legacy_tree = object.remove("knowledge_paths").is_some();
         if !object.contains_key("method_tag_library") {
             let catalog: Value =
                 serde_json::from_str(include_str!("../../src/catalog.json")).map_err(error)?;
@@ -171,7 +189,20 @@ impl Library {
         }
         let mut library: Self = serde_json::from_value(value).map_err(error)?;
         library.normalize();
-        Ok(library)
+        let removed_tags = library.clean_knowledge_tags();
+        Ok((library, had_legacy_tree || removed_tags))
+    }
+
+    fn clean_knowledge_tags(&mut self) -> bool {
+        let paths = self.local_knowledge_paths.as_deref().unwrap_or(default_knowledge_paths());
+        let allowed: HashSet<&str> = paths.iter().map(String::as_str).collect();
+        let mut changed = false;
+        for question in &mut self.questions {
+            let count = question.knowledge_tags.len();
+            question.knowledge_tags.retain(|tag| allowed.contains(tag.as_str()));
+            changed |= question.knowledge_tags.len() != count;
+        }
+        changed
     }
 
     pub fn normalize(&mut self) {
@@ -410,8 +441,21 @@ impl Store {
                 initialize(&store.root, source, &file)?;
             }
         }
+        store.persist_knowledge_cleanup(&file)?;
         store.snapshot()?;
         Ok(store)
+    }
+
+    fn persist_knowledge_cleanup(&self, file: &Path) -> Result<()> {
+        let (_, changed) = Library::parse_with_knowledge_cleanup(&fs::read(file).map_err(error)?)?;
+        if changed {
+            let _lock = self.lock()?;
+            let (library, changed) = Library::parse_with_knowledge_cleanup(&fs::read(file).map_err(error)?)?;
+            if changed {
+                atomic_write(file, &serde_json::to_vec_pretty(&library).map_err(error)?)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn lock_file(&self, name: &str) -> Result<File> {
@@ -470,6 +514,7 @@ impl Store {
             return Err("题库已有更新，请重新载入后再保存".into());
         }
         library.normalize();
+        library.clean_knowledge_tags();
         let retained: HashSet<_> = library
             .questions
             .iter()
@@ -615,4 +660,48 @@ pub fn read_image(store: State<'_, Store>, path: String) -> Result<String> {
         return Err("配图不在当前题库".into());
     }
     image_data(&local_image(&store.root, &path).ok_or("找不到配图")?)
+}
+
+#[cfg(test)]
+mod knowledge_tests {
+    use super::*;
+
+    #[test]
+    fn replaces_the_old_tree_and_keeps_customizations_local() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("live");
+        fs::create_dir(&root).unwrap();
+        fs::write(
+            root.join("questions.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "knowledge_paths": ["必修第一册", "集合"],
+                "questions": [{
+                    "id": "test",
+                    "knowledge_tags": ["必修第一册", "集合", "不存在的标签"],
+                    "method_tags": ["分类讨论"]
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let source = workspace.path().join("seed");
+        let store = Store::open_paths(root.clone(), &source).unwrap();
+        let snapshot = store.snapshot().unwrap();
+        assert_eq!(snapshot.library.questions[0].knowledge_tags, ["集合"]);
+        assert_eq!(snapshot.library.questions[0].method_tags, ["分类讨论"]);
+        let disk: Value = serde_json::from_slice(&fs::read(root.join("questions.json")).unwrap()).unwrap();
+        assert!(disk.get("knowledge_paths").is_none());
+        assert!(disk.get("local_knowledge_paths").is_none());
+        assert_eq!(disk["questions"][0]["knowledge_tags"], serde_json::json!(["集合"]));
+
+        let mut customized = snapshot.library;
+        customized.local_knowledge_paths = Some(vec!["我的分类".into()]);
+        customized.questions[0].knowledge_tags.push("我的分类".into());
+        store.commit(&snapshot.revision, customized, Default::default()).unwrap();
+        let reopened = Store::open_paths(root, &source).unwrap().snapshot().unwrap();
+        assert_eq!(reopened.library.local_knowledge_paths.unwrap(), ["我的分类"]);
+        assert_eq!(reopened.library.questions[0].knowledge_tags, ["我的分类"]);
+        assert!(default_knowledge_paths().iter().any(|path| path == "集合"));
+        assert!(!default_knowledge_paths().iter().any(|path| path == "我的分类"));
+    }
 }

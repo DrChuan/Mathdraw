@@ -1,3 +1,4 @@
+import { ToolWindow } from "../../src/ToolWindow";
 import { horizontalAxes, translateAxes, flipPlanarY } from "./planarAxes";
 import { curveExtrema } from "./extrema";
 import { assertHybridConditions, hybridDrivers } from './hybridSolver';
@@ -49,6 +50,7 @@ import {
   project,
   toPlane,
   unprojectOnPlane,
+  unprojectForConstraint,
   isCoordinateReference,
   add,
   sub,
@@ -124,6 +126,7 @@ const editTarget = (target: EventTarget | null) =>
 interface Props {
   embedded?: boolean;
   fileActions: ReactNode;
+  canvasOverlay?: ReactNode;
   doc: DrawingDocument;
   scene: DrawingScene;
   curves: CurveResult[];
@@ -182,6 +185,7 @@ export default function DrawingWorkbench(props: Props) {
     [gridSnap, setGridSnap] = useState(false);
   const [dragMode, setDragMode] = useState<"box" | "pan">("box");
   const [dragHint,setDragHint]=useState("");
+  const [draggingPointLabel, setDraggingPointLabel] = useState(false);
   const [help, setHelp] = useState(false);
   const [guidedConfiguration,setGuidedConfiguration]=useState<import('./constraints/configuration').ConstraintConfiguration>();
   const [constraintEditor,setConstraintEditor]=useState<string|null>(null);
@@ -1027,6 +1031,7 @@ export default function DrawingWorkbench(props: Props) {
       offset,
       moved: false,
     };
+    setDraggingPointLabel(kind === "label");
     if(kind === "point"&&hybridPoint) hybrid.begin();
     else if(kind === "point"&&binding) {
       constraintMotion.begin();
@@ -1051,7 +1056,7 @@ export default function DrawingWorkbench(props: Props) {
   const pointRole=(hit:Hit)=>{
     const p=geometry.points.get(hit.id)?.object;
     const binding=constraintBinding(docRef.current,p);
-    if(binding)return binding.input?"可变输入点":binding.reference?"固定参照点":binding.movable?(binding.set.driver===binding.point?"当前动点":"动点"):"约束确定的点";
+    if(binding)return binding.reference&&!binding.movable?"固定参照点":binding.input?"可变输入点":binding.movable?(binding.set.driver===binding.point?"当前动点":"动点"):"约束确定的点";
     const trace=inverseLocus(docRef.current,hit.id);
     if(trace?.derived?.type==="locus")return `轨迹从动点 · 反向调整 ${rname(trace.derived.driver)}`;
     if(!p||p.construction.type!=="constraint")return draggablePoint(hit)?"可拖动":"参照 / 派生点";
@@ -1257,18 +1262,14 @@ export default function DrawingWorkbench(props: Props) {
             return;
           }
           else if (drag.old) {
-            const old = project(drag.old, drag.before),
-              position = unprojectOnPlane(
-                [
-                  old[0] + dx / drag.before.view.scale,
-                  old[1] + dy / drag.before.view.scale,
-                ],
-                drag.old,
-                drag.before,
-              );
+            const old = project(drag.old, drag.before);
+            const binding=obj.kind==='point'?constraintBinding(docRef.current,obj):undefined;
+            const target:Vec2=[old[0]+dx/drag.before.view.scale,old[1]+dy/drag.before.view.scale];
+            const position=binding
+              ?unprojectForConstraint(target,drag.old,drag.before,binding.set.problem.mode==='plane'||binding.set.problem.mode==='coordinate'?binding.set.placement:undefined)
+              :unprojectOnPlane(target,drag.old,drag.before);
             if (obj.kind === "label") patch = { position,literalSource:undefined };
-            else if(obj.kind === "point"&&constraintBinding(docRef.current,obj)) {
-              const binding=constraintBinding(docRef.current,obj)!;
+            else if(obj.kind === "point"&&binding) {
               if(binding.movable){if(binding.input)constraintMotion.moveInputPoint(binding.set.id,obj.id,position);else constraintMotion.move(binding.set.id,binding.point,position);}return;
             }
             else if (obj.kind === "point" && obj.construction.type === "onAxis") {
@@ -1400,6 +1401,7 @@ export default function DrawingWorkbench(props: Props) {
     if(pending&&(drag.kind==="point"||drag.kind==="locus"))move(pending);
     move(e);
     pointer.current = null;
+    setDraggingPointLabel(false);
     setDragHint("");
     try {
       svg.current?.releasePointerCapture(e.pointerId);
@@ -2099,10 +2101,10 @@ export default function DrawingWorkbench(props: Props) {
           )}
         </div>
       )}
-      {constraintEditor!==null&&<ConstraintWorkbench key={`${doc.id}:${constraintEditor}`} docRef={docRef}
+      {constraintEditor!==null&&<ToolWindow layout="workspace" title="按条件作图" onClose={()=>setConstraintEditor(null)}><ConstraintWorkbench key={`${doc.id}:${constraintEditor}`} docRef={docRef}
         initial={constraintEditor==='guided'?guidedConfiguration:undefined}
         existing={doc.objects.find((o):o is import("./types").DrawingSolutionSet=>o.id===constraintEditor&&o.kind==="solutionSet")}
-        change={update} close={()=>setConstraintEditor(null)} highlight={setSelection}/>}
+        change={update} close={()=>setConstraintEditor(null)} highlight={setSelection}/></ToolWindow>}
       <main className="draw-workspace">
         {left && (
           <>
@@ -2242,7 +2244,7 @@ export default function DrawingWorkbench(props: Props) {
           )}
           <svg
             ref={svg}
-            className={`draw-svg tool-${state.tool} drag-${dragMode}`}
+            className={`draw-svg tool-${state.tool} drag-${dragMode}${draggingPointLabel ? " dragging-point-label" : ""}`}
             aria-label="数学绘图画布"
             tabIndex={0}
             width="100%"
@@ -2252,12 +2254,14 @@ export default function DrawingWorkbench(props: Props) {
             onDragStart={e => e.preventDefault()}
             onPointerMove={scheduleMove}
             onPointerUp={up}
+            onLostPointerCapture={() => setDraggingPointLabel(false)}
             onPointerCancel={() => {
               cancelMove();
               update(docRef.current,false,"complete");
               const d = pointer.current;
               if(d?.hybrid)hybrid.cancel();
               pointer.current = null;
+              setDraggingPointLabel(false);
               setDragHint("");
               setBox(null);
               if (d && d.kind !== "pan") update(d.before, false);
@@ -2664,6 +2668,7 @@ export default function DrawingWorkbench(props: Props) {
             </div>
           )}
           {pending && <span className="draw-calculating">正在计算曲线…</span>}
+          {props.canvasOverlay}
           {!ready && <div className="draw-loading">正在恢复绘图…</div>}
         </div>
         {right && (
@@ -3140,6 +3145,7 @@ export default function DrawingWorkbench(props: Props) {
         </>
       )}
       {deleteIds && (
+        <ToolWindow title="删除对象与依赖" layout="prompt" onClose={()=>setDeleteIds(null)}>
         <div className="draw-modal-shade">
           <div className="draw-modal" role="dialog" aria-label="删除对象与依赖">
             <h2>删除对象与相关构造？</h2>
@@ -3184,8 +3190,10 @@ export default function DrawingWorkbench(props: Props) {
             </div>
           </div>
         </div>
+        </ToolWindow>
       )}
       {pendingInput && (
+        <ToolWindow title={pendingInput.title} layout="prompt" onClose={()=>setPendingInput(null)}>
         <div className="draw-modal-shade">
           <div
             className="draw-modal"
@@ -3235,8 +3243,10 @@ export default function DrawingWorkbench(props: Props) {
             </div>
           </div>
         </div>
+        </ToolWindow>
       )}
       {notice && (
+        <ToolWindow title="构造提示" layout="prompt" onClose={()=>setNotice("")}>
         <div className="draw-modal-shade">
           <div className="draw-modal" role="alertdialog">
             <h2>构造提示</h2>
@@ -3244,6 +3254,7 @@ export default function DrawingWorkbench(props: Props) {
             <button onClick={() => setNotice("")}>确定</button>
           </div>
         </div>
+        </ToolWindow>
       )}
     </>
   );

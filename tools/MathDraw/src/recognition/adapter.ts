@@ -5,7 +5,7 @@ export const recognitionAdapter={
  pasteImage:()=>invoke<string>('recognition_paste_image'),
  settings:()=>invoke<RecognitionSettings>('recognition_settings'),
  save:(settings:RecognitionSettings,key:string,forget=false)=>invoke<void>('recognition_save_settings',{settings,key,forget}),
- call:(id:string,stage:'ocr'|'extract',image:string,prompt='')=>invoke<unknown>('recognition_call',{id,stage,image,prompt}),
+ call:(id:string,stage:'text'|'ocr'|'extract',image:string,prompt='')=>invoke<unknown>('recognition_call',{id,stage,image,prompt}),
  cancel:(id:string)=>invoke<void>('recognition_cancel',{id}),
 };
 export function replyText(value:unknown):string{

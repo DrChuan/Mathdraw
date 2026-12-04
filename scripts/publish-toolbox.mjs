@@ -1,7 +1,6 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { checkGitee, publishGitee } from "./gitee-release.mjs";
 import { createGithubRelease, editGithubRelease, listGithubReleases, releaseById, uploadGithubAsset } from "./github-release.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -79,7 +78,6 @@ for (const [name, bytes] of assets) writeFileSync(join(dir, name), bytes);
 console.log(`已校验工具箱 ${version} 的签名并准备更新清单：${dir}`);
 if (!args.includes("--publish")) process.exit();
 
-await checkGitee();
 const description = `${notes}\n\n- macOS：${macZip}\n- Windows：${winInstaller}\n\n已安装的工具箱可在「更新 → 检查更新」升级。`;
 const releases = listGithubReleases(repo);
 const compare = (a, b) => {
@@ -96,7 +94,7 @@ const release = releases.find(release => release.tag_name === tag) ?? createGith
 const verified = (asset, bytes) => asset?.state === "uploaded" && asset.digest === `sha256:${hash(bytes).digest("hex")}`;
 for (const [name, bytes] of assets) {
   if (verified(release.assets?.find(asset => asset.name === name), bytes)) continue;
-  if (!release.draft) throw new Error(`公开发布的 ${name} 与本地不一致。请使用原发布包重试镜像，或准备新的工具箱版本。`);
+  if (!release.draft) throw new Error(`公开发布的 ${name} 与本地不一致。请使用原发布包重试，或准备新的工具箱版本。`);
   await uploadGithubAsset(repo, release.id, name, join(dir, name));
 }
 const uploaded = releaseById(repo, release.id);
@@ -106,7 +104,3 @@ if (uploaded.draft) {
   const published = editGithubRelease(repo, release.id, { body: description, draft: false, make_latest: "true" });
   if (published.draft || published.tag_name !== tag) throw new Error("GitHub 发布未公开");
 }
-await publishGitee({
-  dir, version, tag, product: "MathToolbox", feed, windowsAsset: winInstaller, macAsset: macArchive,
-  names: files.map(([name]) => name), manifest, notes: description,
-});

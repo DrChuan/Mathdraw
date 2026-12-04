@@ -190,6 +190,7 @@ export function sceneFor(
   doc: DrawingDocument,
   curves: CurveResult[],
   size: Vec2 = [1000, 700],
+  capture?: SceneBounds,
 ): DrawingScene {
   const scene: DrawingScene = {
       paths: [],
@@ -489,6 +490,26 @@ export function sceneFor(
     } else scene.texts.push({id:o.id,owner:o.id,p,text:o.text,fontSize:o.style.fontSize,italic:o.style.italic});
   }
   if (doc.view.axes) {
+    const axisBounds: SceneBounds = [...frameBounds];
+    if (capture) {
+      const [left, right, top, bottom] = capture;
+      axisBounds[0] = Math.max(axisBounds[0], left);
+      axisBounds[1] = Math.min(axisBounds[1], right);
+      axisBounds[2] = Math.max(axisBounds[2], top);
+      axisBounds[3] = Math.min(axisBounds[3], bottom);
+    }
+    const placeAxisText = (text: SceneText) => {
+      if (capture) {
+        const [left, right, top, bottom] = capture;
+        text.fontSize = Math.min(text.fontSize, right - left - 6, bottom - top - 6);
+        const [x0, x1, y0, y1] = textBounds(text);
+        text.p = [
+          Math.max(left + 2 - x0, Math.min(right - 3 - x1, text.p[0])),
+          Math.max(top + 2 - y0, Math.min(bottom - 2 - y1, text.p[1])),
+        ];
+      }
+      scene.texts.push(text);
+    };
     const plane = doc.planes.find((p) => p.id === doc.view.planeId)!,
       extent = (Math.max(size[0], size[1]) / doc.view.scale) * 0.7;
     const frame = doc.coordinateFrame,
@@ -527,14 +548,29 @@ export function sceneFor(
         a = screen(worldA), b = screen(worldB),
         dx = b[0] - a[0], dy = b[1] - a[1], length2 = dx * dx + dy * dy;
       if (length2 < 1e-12) continue;
-      const clipped = clipLine(a, b, frameBounds);
+      const clipped = axisBounds[0] < axisBounds[1] && axisBounds[2] < axisBounds[3]
+        ? clipLine(a, b, axisBounds) : null;
       if (clipped) {
+        if (capture) {
+          const [left, right, top, bottom] = capture;
+          const [start, end] = clipped;
+          const vx = end[0] - start[0], vy = end[1] - start[1];
+          const distance = Math.hypot(vx, vy);
+          if (distance < 1e-6) continue;
+          const fraction = Math.min(.2, 12 / distance);
+          const atCaptureEdge = ([x, y]: Vec2) =>
+            Math.min(x - left, right - x, y - top, bottom - y) < 1e-6;
+          if (atCaptureEdge(start) && (doc.dimension === "2d" || Math.hypot(start[0] - a[0], start[1] - a[1]) > 1e-6))
+            clipped[0] = [start[0] + vx * fraction, start[1] + vy * fraction];
+          if (atCaptureEdge(end))
+            clipped[1] = [end[0] - vx * fraction, end[1] - vy * fraction];
+        }
         const parameter = (p: Vec2) => ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2;
         line(id, id, lerp(worldA, worldB, parameter(clipped[0])),
           lerp(worldA, worldB, parameter(clipped[1])), defaultStyle(), true, true, true);
         const name=axis.name as AxisLabel;
         const offset=doc.axisLabelOffsets?.[name] ?? axisLabelOffset(name,doc.axisFontSize);
-        scene.texts.push({
+        placeAxisText({
           axisLabel:name,
           id: `axis:${axis.name}`,
           owner: "axis",
@@ -548,13 +584,15 @@ export function sceneFor(
     const origin = screen(doc.view.mode === "space" ? origin3 : plane.origin);
     const originObject = doc.objects.find(o => o.kind === "point" && o.construction.type === "origin");
     const offset = doc.axisLabelOffsets?.O ?? axisLabelOffset("O");
-    if (!originObject&&!doc.coordinateOriginId) {
+    if (!originObject && !doc.coordinateOriginId &&
+      (!capture || (origin[0] >= capture[0] && origin[0] <= capture[1] &&
+        origin[1] >= capture[2] && origin[1] <= capture[3]))) {
       const text: SceneText = {
         id: "axis:O", axisLabel: "O", owner: "axis",
         p: [origin[0] + offset[0], origin[1] + offset[1]],
         text: "O", fontSize: doc.axisFontSize ?? 18, italic: true,
       };
-      scene.texts.push(text);
+      placeAxisText(text);
       scene.pointLabels.set(text.id,{anchor:origin,at:text.p,bounds:textBounds(text)});
     }
   }
@@ -586,7 +624,8 @@ export function sceneFor(
     return parts;
   });
   scene.texts = scene.texts.filter(
-    (t) => t.p[0] >= 5 && t.p[0] <= size[0]-5 && t.p[1] >= 5 && t.p[1]-t.fontSize <= size[1]-5,
+    (t) => (capture && t.axisLabel) ||
+      (t.p[0] >= 5 && t.p[0] <= size[0]-5 && t.p[1] >= 5 && t.p[1]-t.fontSize <= size[1]-5),
   );
   scene.dots = scene.dots.filter(
     (d) => d.p[0] >= frameBounds[0]+d.radius && d.p[0] <= frameBounds[1]-d.radius && d.p[1] >= frameBounds[2]+d.radius && d.p[1] <= frameBounds[3]-d.radius,
@@ -741,10 +780,10 @@ export function exportSvg(
   scene: DrawingScene,
   doc: DrawingDocument,
   size: Vec2,
+  capture?: SceneBounds,
 ): string {
-  let bounds =
-    doc.output.crop === "view" ? [0, size[0], 0, size[1]] : scene.bounds;
-  if (doc.output.crop === "custom") {
+  let bounds = capture ?? (doc.output.crop === "view" ? [0, size[0], 0, size[1]] : scene.bounds);
+  if (!capture && doc.output.crop === "custom") {
     const [xmin, xmax, ymin, ymax] = doc.output.bounds,
       s = doc.view.scale,
       [cx, cy] = doc.view.center;
@@ -758,10 +797,28 @@ export function exportSvg(
   const [xmin, xmax, ymin, ymax] = bounds,
     width = Math.max(1, xmax - xmin),
     height = Math.max(1, ymax - ymin);
+  let grid = "";
+  if (capture && doc.view.grid) {
+    const [left, right, top, bottom] = plotBounds(size);
+    const l = Math.max(left, xmin), r = Math.min(right, xmax);
+    const t = Math.max(top, ymin), b = Math.min(bottom, ymax);
+    const step = doc.view.scale;
+    const x0 = size[0] / 2 - (doc.view.center[0] % 1) * step;
+    const y0 = size[1] / 2 - (doc.view.center[1] % 1) * step;
+    if (r > l && b > t) {
+      const lines: string[] = [];
+      for (let x = x0 + Math.ceil((l - x0) / step) * step; x <= r; x += step)
+        lines.push(`M${x} ${t}V${b}`);
+      for (let y = y0 + Math.ceil((t - y0) / step) * step; y <= b; y += step)
+        lines.push(`M${l} ${y}H${r}`);
+      grid = `<path d="${lines.join(" ")}" fill="none" stroke="#e0e6e2" stroke-width=".6"/>`;
+    }
+  }
   const body = [
     doc.output.background === "white"
       ? `<rect x="${xmin}" y="${ymin}" width="${width}" height="${height}" fill="white"/>`
       : "",
+    grid,
     ...scene.paths.map(
       (p) =>
         `<path d="${shaftData(p)}" fill="none" ${p.arrow ? 'stroke-linecap="butt"' : ""} stroke="${p.color ?? "#161b22"}" stroke-width="${p.width}"${p.dashed ? ' stroke-dasharray="5 4"' : ""}/>${p.arrow ? `<path d="${arrowData(p.points, p.width)}" fill="${p.color ?? "#161b22"}" stroke="none"/>` : ""}`,

@@ -2,7 +2,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { drawingSourceHash } from "./local-drawing.mjs";
+import { localSourceHash } from "./local-build.mjs";
+import { hashInputs, cacheMatches, launcherInputs, drawingInputs, questionInputs } from "./build-cache.mjs";
 import { homedir } from "node:os";
 import { prepareCachedLlvm, prepareCachedNsis } from "./release-tools.mjs";
 
@@ -24,11 +25,11 @@ const npm = process.platform === "win32" ? "cmd.exe" : "npm";
 const cache = join(root, ".build-cache");
 const env = { ...process.env };
 if (flags.has("--help")) {
-  console.log("node scripts/build-toolbox.mjs [--run | --check-config | --universal | --cross-windows | --signed]");
+  console.log("node scripts/build-toolbox.mjs [--run | --plan | --check-config | --universal | --cross-windows | --signed]");
   process.exit(0);
 }
 for (const flag of flags) {
-  if (!["--run", "--check-config", "--universal", "--cross-windows", "--signed"].includes(flag)) throw new Error(`未知参数：${flag}`);
+  if (!["--run", "--plan", "--check-config", "--universal", "--cross-windows", "--signed"].includes(flag)) throw new Error(`未知参数：${flag}`);
 }
 if (!mac && !windows) throw new Error("请在 macOS 或 Windows 上打包");
 if (flags.has("--universal") && !mac) throw new Error("--universal 仅适用于 macOS");
@@ -38,7 +39,7 @@ if (crossWindows && (process.platform !== "darwin" || flags.has("--run"))) {
 if (crossWindows) {
   const llvmRoot = join(cache, "llvm/llvm");
   const llvm = existsSync(llvmRoot) ? readdirSync(llvmRoot).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1) : undefined;
-  if (!flags.has("--check-config")) {
+  if (!flags.has("--check-config") && !flags.has("--plan")) {
     prepareCachedNsis(cache);
     prepareCachedLlvm(cache, llvm ? join(llvmRoot, llvm) : undefined);
   }
@@ -68,7 +69,7 @@ const iconOutput = join(cache, "toolbox-icons", target);
 
 const launchWindow = {
   label: "launcher", title: "数学工具箱", url: "index.html?launcher=1",
-  width: 520, height: 420, minWidth: 420, minHeight: 397, center: true,
+  width: 520, height: 442, minWidth: 420, minHeight: 419, center: true,
   backgroundColor: "#f5f6fa",
 };
 const entries = [
@@ -147,9 +148,12 @@ async function openToolbox() {
 }
 
 const hash = createHash("sha256")
-  .update(drawingSourceHash(drawing))
-  .update(drawingSourceHash(questions))
+  .update(localSourceHash(drawing))
+  .update(localSourceHash(questions))
+  .update(hashInputs(drawing, launcherInputs))
   .update(readFileSync(import.meta.filename))
+  .update(readFileSync(join(root, "scripts/build-cache.mjs")))
+  .update(hashInputs(drawing, ["PaperManager", "src/toolboxTheme.ts", "src/ToolWindow.tsx"]))
   .update(windows ? readFileSync(join(root, "scripts", "toolbox-windows.nsh")) : "");
 for (const { name } of [...entries, launcher]) {
   hash.update(readFileSync(join(iconSources, name + ".svg")));
@@ -206,6 +210,54 @@ function replace(source, destination) {
   if (existed) rmSync(previous, { force: true, recursive: true });
 }
 
+// Persist immutable per-tool artifacts: the shared Cargo bundle directory is
+// overwritten by later builds and cannot serve as a reliable application cache.
+const componentCache = join(cache, "toolbox-components", target);
+const stateFile = join(componentCache, "state.json");
+let previousState = {};
+try { previousState = read(stateFile); } catch {}
+const nextState = {};
+const buildInputs = hashInputs(root, ["scripts/build-toolbox.mjs", "scripts/build-cache.mjs"]);
+const frontendHashes = new Map([
+  [drawing, hashInputs(drawing, drawingInputs)],
+  [questions, hashInputs(drawing, questionInputs)],
+]);
+function entryFingerprint(entry) {
+  const frontend = entry === launcher ? hashInputs(drawing, launcherInputs) : frontendHashes.get(entry.project);
+  const native = entry.project === drawing
+    ? ["src-tauri", "MathDraw/native", "MathSlides/native"]
+    : ["ProblemManager/src-tauri", "PaperManager/native"];
+  // Exclude generated Cargo outputs by listing native inputs explicitly.
+  const nativeFiles = native.flatMap(path => path.endsWith("src-tauri")
+    ? ["Cargo.toml", "Cargo.lock", "build.rs", "tauri.conf.json", "src", "capabilities", "icons", "installer"].map(file => join(path, file))
+    : [path]);
+  return createHash("sha256").update(buildInputs).update(frontend)
+    .update(hashInputs(drawing, nativeFiles)).update(JSON.stringify(configFor(entry)))
+    .update(hashInputs(iconSources, [entry.name + ".svg"])).digest("hex");
+}
+function artifactFor(entry) {
+  return join(componentCache, entry.name + (mac ? ".app" : ".exe"));
+}
+function reusable(entry) {
+  return cacheMatches(previousState[entry.name], entryFingerprint(entry), artifactFor(entry));
+}
+function remember(entry, source) {
+  const destination = artifactFor(entry);
+  const temporary = destination + `.next-${process.pid}`;
+  rmSync(temporary, { recursive: true, force: true });
+  cpSync(source, temporary, { recursive: true, verbatimSymlinks: true });
+  replace(temporary, destination);
+  nextState[entry.name] = { fingerprint: entryFingerprint(entry) };
+}
+
+if (flags.has("--plan")) {
+  for (const entry of [...entries, launcher]) {
+    console.log(`${reusable(entry) ? "复用" : "构建"}：${entry.name}`);
+  }
+  if (windows) console.log("Windows 安装包会重新组装，以包含最新工具。");
+  process.exit(0);
+}
+
 const release = join(targets, target, "release");
 const macBundle = name => join(release, "bundle", "macos", name + ".app");
 
@@ -223,29 +275,55 @@ try {
   if (!existsSync(join(drawing, "node_modules/@tauri-apps/cli/tauri.js"))) {
     run(npm, npm === "cmd.exe" ? ["/d", "/c", "npm ci"] : ["ci"], { cwd: drawing });
   }
+  mkdirSync(componentCache, { recursive: true });
+  const pending = [...entries, launcher].filter(entry => !reusable(entry));
   for (const project of [drawing, questions]) {
+    if (!pending.some(entry => entry.project === project)) continue;
+    const fingerprint = frontendHashes.get(project);
+    const key = project === drawing ? "frontend-drawing" : "frontend-questions";
+    const dist = join(project, "dist/index.html");
+    if (cacheMatches(previousState[key], fingerprint, dist)) {
+      console.log(`复用前端：${key}`);
+      nextState[key] = previousState[key];
+      continue;
+    }
     run(npm, npm === "cmd.exe" ? ["/d", "/c", "npm run build"] : ["run", "build"], { cwd: project });
+    nextState[key] = { fingerprint };
   }
+  for (const key of ["frontend-drawing", "frontend-questions"]) nextState[key] ??= previousState[key];
 
   const drawingCli = join(drawing, "node_modules/@tauri-apps/cli/tauri.js");
-  for (const { name } of [...entries, launcher]) {
+  for (const { name } of pending) {
     run(process.execPath, [drawingCli, "icon", join(iconSources, name + ".svg"),
       "--output", join(iconOutput, name)], { cwd: drawing });
   }
 
   for (const entry of entries) {
-    build(entry, mac ? "app" : undefined);
-    if (mac) {
-      run("/usr/bin/ditto", [macBundle(entry.name), join(toolBin, entry.name + ".app")]);
+    if (reusable(entry)) {
+      console.log(`复用工具：${entry.name}`);
+      nextState[entry.name] = previousState[entry.name];
     } else {
-      cpSync(join(release, entry.binary + ".exe"), join(toolBin, entry.binary + ".exe"));
+      console.log(`构建工具：${entry.name}`);
+      build(entry, mac ? "app" : undefined);
+      remember(entry, mac ? macBundle(entry.name) : join(release, entry.binary + ".exe"));
+    }
+    if (mac) {
+      run("/usr/bin/ditto", [artifactFor(entry), join(toolBin, entry.name + ".app")]);
+    } else {
+      cpSync(artifactFor(entry), join(toolBin, entry.binary + ".exe"));
     }
   }
 
   if (mac) {
-    build(launcher, "app");
+    if (reusable(launcher)) {
+      console.log("复用工具：MathToolbox");
+      nextState[launcher.name] = previousState[launcher.name];
+    } else {
+      build(launcher, "app");
+      remember(launcher, macBundle(launcher.name));
+    }
     const bundle = join(stage, "MathToolbox.app");
-    run("/usr/bin/ditto", [macBundle(launcher.name), bundle]);
+    run("/usr/bin/ditto", [artifactFor(launcher), bundle]);
     run("/usr/bin/ditto", [toolBin, join(bundle, "Contents", "Helpers")]);
     run("/usr/bin/codesign", ["--force", "--sign", "-", bundle]);
     run("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
@@ -284,6 +362,7 @@ try {
     replace(toolBin, join(output, "tools"));
     replace(join(stage, "MathToolbox.exe"), installed);
   }
+  writeFileSync(stateFile, JSON.stringify(nextState, null, 2));
   writeFileSync(hashFile, sourceHash);
   console.log(`数学工具箱 ${version} 已生成：${output}`);
 } finally {

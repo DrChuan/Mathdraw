@@ -1,4 +1,4 @@
-use crate::library::{atomic_write, error, image_data, local_image, Question, Result, Store};
+use crate::library::{atomic_write, default_knowledge_paths, error, image_data, local_image, Question, Result, Store};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -55,6 +55,14 @@ pub struct PaperReview {
     questions: HashMap<u16, QuestionReview>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     training_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timing: Option<Vec<QuestionTiming>>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct QuestionTiming {
+    number: u16,
+    end_ms: u64,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -87,7 +95,12 @@ struct PaperRow {
 }
 
 fn read_catalog(root: &Path) -> Result<Vec<Paper>> {
-    serde_json::from_slice(&fs::read(root.join("catalog.json")).map_err(error)?).map_err(error)
+    let mut papers: Vec<Paper> =
+        serde_json::from_slice(&fs::read(root.join("catalog.json")).map_err(error)?).map_err(error)?;
+    for row in papers.iter_mut().flat_map(|paper| &mut paper.rows) {
+        row.question.knowledge_tags.retain(|tag| default_knowledge_paths().contains(tag));
+    }
+    Ok(papers)
 }
 
 #[tauri::command]
@@ -401,6 +414,23 @@ fn save_review_at(
     if !date_valid || !review.max_score.is_finite() || review.max_score <= 0.0 {
         return Err("请检查完成日期和满分".into());
     }
+    if let Some(timing) = &review.timing {
+        let totals = timing_totals(timing, &paper.rows)?;
+        for (number, item) in &mut review.questions {
+            if item.elapsed_ms.is_some() {
+                item.elapsed_ms = Some(0);
+            }
+            if let Some(total) = totals.get(number) {
+                item.elapsed_ms = Some(*total);
+            }
+        }
+        if totals
+            .keys()
+            .any(|number| !review.questions.contains_key(number))
+        {
+            return Err("时间轴题号缺少对应的做题记录".into());
+        }
+    }
     let mut deducted = 0.0;
     let mut nontechnical = 0.0;
     let mut elapsed_ms = 0_u64;
@@ -496,6 +526,9 @@ pub fn save_paper_question(
     current.options = question.options;
     current.answer = question.answer;
     current.analysis = question.analysis;
+    current.analysis_incomplete = question.analysis_incomplete;
+    current.note = question.note;
+    current.image_widths = question.image_widths;
     let catalog = serde_json::to_vec(&papers).map_err(error)?;
     let mut created = Vec::new();
     let result = (|| {
@@ -525,6 +558,22 @@ pub async fn read_paper_image(store: State<'_, Store>, path: String) -> Result<S
         return Err("套卷配图路径无效".into());
     }
     image_data(&local_image(&store.root.join("papers"), &path).ok_or("找不到套卷配图")?)
+}
+
+fn timing_totals(timing: &[QuestionTiming], rows: &[PaperRow]) -> Result<HashMap<u16, u64>> {
+    let mut totals = HashMap::new();
+    let mut start = 0;
+    for entry in timing {
+        if entry.end_ms <= start
+            || entry.end_ms > 2 * 60 * 60 * 1000
+            || !rows.iter().any(|row| row.number == entry.number)
+        {
+            return Err("请检查做题时间轴的题号和时间节点".into());
+        }
+        *totals.entry(entry.number).or_insert(0) += entry.end_ms - start;
+        start = entry.end_ms;
+    }
+    Ok(totals)
 }
 
 fn checked_nontechnical_loss(item: &QuestionReview) -> Result<f64> {
@@ -622,6 +671,7 @@ mod review_tests {
             ideal_score: None,
             questions: HashMap::new(),
             training_id: Some(id.clone()),
+            timing: None,
         };
         let root = directory.path();
         for title in [None, Some("　 ".into())] {

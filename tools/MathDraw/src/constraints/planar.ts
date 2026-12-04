@@ -87,7 +87,24 @@ export function solvePlanar(request:SolveRequest):ConstraintResult {
   const symbolic=symbolicPlanarEquations(p,e.variables),conicPlan=planarConicFamily(p,e.variables,symbolic);
   const labels=Object.fromEntries(e.variables.map((u,i)=>{const name=u.point??context?.document.objects.find(o=>o.id===u.object)?.symbol??u.object;return [symbolic.tokens[i],['x','y'].includes(u.field)?`${u.field}(${name})`:`${name}.${u.field}`];}));
   const readable=(s:string)=>substituteNames(s,labels),modelSummary={independent:Object.values(labels),eliminated:symbolic.definitions.eliminated,equations:symbolic.sources.filter(s=>/(?<![!<>])=/.test(s)).slice(0,20).map(readable).filter(s=>s.length<=4096),domains:symbolic.sources.filter(s=>/!=|[<>]/.test(s)).slice(0,20).map(readable).filter(s=>s.length<=4096),unresolved:[...symbolic.unsupported,...symbolic.definitions.unsupported].slice(0,20).map(s=>s.slice(0,1024))};
-  const base=request.previous?.branches[request.trace?.branch??request.move?.branch??request.parameter?.branch??request.reference?.branch??0];
+  const base=request.previous?.branches[request.trace?.branch??request.move?.branch??request.parameter?.branch??request.reference?.branch??request.inputReference?.branch??0];
+  const preservesReference=(v:number[])=>!base||base.reference.every(n=>norm(sub(e.model(v).positions[n],base.positions[n]))<1e-8*Math.max(1,e.scale));
+  if(request.move&&(!base||!p.points.includes(request.move.point)||base.reference.includes(request.move.point)||base.explicitReference&&(base.motionDof??base.dof)===0))
+    throw Error('该点是固定参照，或当前参照下没有可拖动自由度');
+  const pinned=base?e.variables.flatMap((u,i)=>{
+    if(u.field!=='x'&&u.field!=='y')return [];
+    const point=context?.document.objects.find(o=>o.id===u.object);
+    const name=u.point??(point?.kind==='point'&&point.construction.type==='free'?objectSymbol(point):undefined);
+    return name&&base.reference.includes(name)?[{i,value:base.positions[name][u.field==='x'?0:1]}]:[];
+  }):[];
+  const correct=(f:(v:number[])=>number[],start:number[],until:number)=>{
+    if(!pinned.length)return minimize(f,start,until);
+    const limits:[number,number][]=start.map(()=>[-Infinity,Infinity]);
+    const seed=[...start];
+    for(const {i,value} of pinned){limits[i]=[value,value];seed[i]=value;}
+    const evaluate=(v:number[])=>{const x=[...v];for(const {i,value} of pinned)x[i]=value;return f(x);};
+    return minimize(evaluate,seed,until,limits);
+  };
   const parameterIndices=e.variables.flatMap((u,i)=>context?.document.objects.some(o=>o.id===u.object&&o.kind==='number')?[i]:[]);
   const parameterBlocks=independentParameterBranches(symbolic.sources,symbolic.tokens,parameterIndices,e.initial,Math.min(deadline,Date.now()+Math.max(100,(request.budget??2000)*.25)));
   const tangentPlan=parameterBlocks.branches.length<=1?tangentConicFamily(p,e.variables,symbolic,parameterBlocks.branches[0]??new Map(),parameterBlocks.expressions[0]??new Map()):undefined;
@@ -99,11 +116,19 @@ export function solvePlanar(request:SolveRequest):ConstraintResult {
     const motion=localMobility(x=>[...e.mobilityResidual(x),...fixedResidual(x)],v,e.scale,Math.min(deadline,Date.now()+30),true),motionDof=p.mode==='plane'&&dof===0?0:motion.dof;
     const loci=analyticLoci(p,d.positions,ref,e.scale).filter(l=>l.kind!=='sphere'&&l.kind!=='plane').map(l=>({...l,origin:[l.origin[0],l.origin[1],0] as Vec3}));
     if(tangentPlan&&ref.every(n=>known.has(n)))for(const locus of tangentPlan.loci(d.positions)){const index=loci.findIndex(l=>l.point===locus.point);if(index>=0)loci.splice(index,1);loci.push(locus);}
-    if(conicPlan){const index=loci.findIndex(l=>l.point===conicPlan.point);if(index>=0)loci.splice(index,1);loci.push(conicPlan.locus(d.positions[conicPlan.point]));}
+    if(conicPlan&&!ref.includes(conicPlan.point)){const index=loci.findIndex(l=>l.point===conicPlan.point);if(index>=0)loci.splice(index,1);loci.push(conicPlan.locus(d.positions[conicPlan.point]));}
     if((request.move||request.parameter)&&base)for(const l of base.loci)if(l.kind==='sampled'&&!ref.includes(l.point)&&!loci.some(k=>k.point===l.point))loci.push(l);
     const adjustableValues=e.variables.flatMap((u,i)=>u.field==='value'&&(tangentPlan?.angleIndices.includes(i)||motionDof>0&&motion.directions?.some(d=>Math.abs(d[i])>1e-7))?[u.id]:[]);
-    return {positions:d.positions,values:d.values,adjustableValues,exactValues,exactCertificate:undefined as ExactCertificate|undefined,reference:ref,rigid:[],dof:tangentPlan?1:dof,motionDof:tangentPlan&&ref.every(n=>known.has(n))?1:motionDof,loci,residual:size(e.residual(v)),rigidityPending:!mobility.checked||!motion.checked} satisfies SolutionBranch;
+    return {positions:d.positions,values:d.values,adjustableValues,exactValues,exactCertificate:undefined as ExactCertificate|undefined,reference:ref,explicitReference:request.reference?(request.reference.explicit??true):reference?base?.explicitReference:undefined,rigid:[],dof:tangentPlan?1:dof,motionDof:tangentPlan&&ref.every(n=>known.has(n))?1:motionDof,loci,residual:size(e.residual(v)),rigidityPending:!mobility.checked||!motion.checked} satisfies SolutionBranch;
   };
+  if(request.inputReference){
+    if(!base)throw Error('构型已失效');
+    const seed=e.encode(base.positions,base.values);
+    const hard=(v:number[])=>[...e.residual(v),...base.reference.flatMap(n=>e.model(v).positions[n].slice(0,2).map((value,i)=>(value-base.positions[n][i])/e.scale))];
+    const next=correct(hard,seed,deadline);
+    if(e.errors(next).length||!preservesReference(next))throw Error('无法在保持固定参照的同时调整此输入');
+    return {branches:[make(next,base.reference)],status:'solved',complete:false,attempts:1,elapsed:Date.now()-started,method:'hybrid',precision:'approximate',diagnostics:[]};
+  }
   if(tangentPlan&&!request.reference&&!request.refreshMobility){
     const previous=base?e.encode(base.positions,base.values):request.seeds?.[0]?e.encode(request.seeds[0],request.seedValues?.[0]):e.initial;
     let initialPoint=base?.positions[tangentPlan.point]??request.seeds?.[0]?.[tangentPlan.point];if(!initialPoint)try{initialPoint=e.model(previous).positions[tangentPlan.point];}catch{/* Coincident starting lines do not invalidate their symbolic construction. */}
@@ -120,11 +145,11 @@ export function solvePlanar(request:SolveRequest):ConstraintResult {
         if(Number.isFinite(best.cost))candidates=[best.v];
       }
     }
-    const valid=candidates.filter(v=>!e.errors(v).length&&(!base||base.reference.every(n=>norm(sub(e.model(v).positions[n],base.positions[n]))<1e-6*Math.max(1,e.scale)))).sort((a,b)=>a.reduce((s,n,i)=>s+(n-previous[i])**2,0)-b.reduce((s,n,i)=>s+(n-previous[i])**2,0));
+    const valid=candidates.filter(v=>!e.errors(v).length&&preservesReference(v)).sort((a,b)=>a.reduce((s,n,i)=>s+(n-previous[i])**2,0)-b.reduce((s,n,i)=>s+(n-previous[i])**2,0));
     if(valid.length){
       const branch=make(valid[0],base?.reference),result=request.previous?structuredClone(request.previous):undefined;
       if(result)result.branches[request.move?.branch??request.parameter?.branch??request.trace?.branch??0]=branch;
-      return {...result,modelSummary:{independent:tangentPlan.visiblePoint?[`x(${tangentPlan.point})`,`y(${tangentPlan.point})`]:['切线对的方向参数'],eliminated:[...new Set([...symbolic.definitions.eliminated,...e.variables.filter((_,i)=>tangentPlan.angleIndices.includes(i)).map(u=>context?.document.objects.find(o=>o.id===u.object)?.symbol??u.id),...tangentPlan.contacts.filter(n=>n!==tangentPlan.point)])],equations:[tangentPlan.equation],domains:['原圆锥曲线非退化；两条切线及有限切点有效；保留原参数范围并回代全部条件'],unresolved:[]},branches:[branch],status:'solved',precision:'construction',method:'construction',complete:false,attempts:valid.length,elapsed:Date.now()-started,constructionSteps:tangentPlan.steps,approximationReason:undefined,exactAnalysis:undefined,diagnostics:[`${tangentPlan.visiblePoint?'解析轨迹':'内部消元关系（切线交点）'}：${tangentPlan.equation}`,'直线与切点按原构造连续恢复，并回代全部条件；方向的周期表示不另列成数值构型。']};
+      return {...result,modelSummary:{independent:tangentPlan.visiblePoint?[`x(${tangentPlan.point})`,`y(${tangentPlan.point})`]:['切线对的方向参数'],eliminated:[...new Set([...symbolic.definitions.eliminated,...e.variables.filter((_,i)=>tangentPlan.angleIndices.includes(i)).map(u=>context?.document.objects.find(o=>o.id===u.object)?.symbol??u.id),...tangentPlan.contacts.filter(n=>n!==tangentPlan.point)])],equations:[tangentPlan.equation],domains:['原圆锥曲线非退化；两条切线及有限切点有效；保留原参数范围并回代全部条件'],unresolved:[]},branches:base?.explicitReference&&result?result.branches:[branch],status:'solved',precision:'construction',method:'construction',complete:false,attempts:valid.length,elapsed:Date.now()-started,constructionSteps:tangentPlan.steps,approximationReason:undefined,exactAnalysis:undefined,diagnostics:[`${tangentPlan.visiblePoint?'解析轨迹':'内部消元关系（切线交点）'}：${tangentPlan.equation}`,'直线与切点按原构造连续恢复，并回代全部条件；方向的周期表示不另列成数值构型。']};
     }
   }
   if(request.refreshMobility&&request.previous){
@@ -169,43 +194,43 @@ export function solvePlanar(request:SolveRequest):ConstraintResult {
     }
     const solved=solveExactSystem([...symbolic.sources,...additions],symbolic.tokens,{deadline:Math.min(deadline,Date.now()+Math.max(15,(request.budget??2000)*.3)),initial:e.encode(base.positions,base.values)});
     if(solved.kind!=='finite'||!solved.complete||!solved.candidates.length)return;
-    const before=e.encode(base.positions,base.values),candidates=solved.candidates.filter(c=>!e.errors(c.values).length);
+    const before=e.encode(base.positions,base.values),candidates=solved.candidates.filter(c=>!e.errors(c.values).length&&preservesReference(c.values));
     candidates.sort((a,b)=>{if(request.move){const distance=(v:number[])=>e.model(v).positions[request.move!.point].slice(0,2).reduce((sum,n,i)=>sum+(n-request.move!.target[i])**2,0),delta=distance(a.values)-distance(b.values);if(Math.abs(delta)>1e-12*e.scale*e.scale)return delta;}return a.values.reduce((s,v,i)=>s+(v-before[i])**2,0)-b.values.reduce((s,v,i)=>s+(v-before[i])**2,0);});
     const candidate=candidates[0];if(!candidate)return;
     const exact=Object.fromEntries(Object.entries(candidate.exactValues).map(([token,value])=>[e.variables[symbolic.tokens.indexOf(token)].id,value])),branch=make(candidate.values,base.reference,exact);branch.exactCertificate=candidate.certificate;
     const result=structuredClone(request.previous!),index=request.parameter?.branch??request.move!.branch;result.branches[index]=branch;
     return {...result,exactAnalysis:undefined,complete:false,precision:result.branches.every(b=>b.exactCertificate)?'algebraic':'approximate',method:'construction',approximationReason:undefined,elapsed:Date.now()-started} as ConstraintResult;
   };
-  if(request.reference){if(!base)throw Error('构型已失效');const ref=request.reference.points;if(new Set(ref).size!==ref.length||ref.some(n=>!p.points.includes(n)))throw Error('固定点无效');const v=e.encode(base.positions,base.values);if(e.errors(v).length)throw Error('当前构型已失效');const result=structuredClone(request.previous!);const certificate=result.branches[request.reference.branch].exactCertificate;result.branches[request.reference.branch]=make(v,ref,result.branches[request.reference.branch].exactValues);result.branches[request.reference.branch].exactCertificate=certificate;if(certificate&&result.exactAnalysis?.state==='finite'){result.branches[request.reference.branch].dof=0;result.branches[request.reference.branch].motionDof=0;}return {...result,elapsed:Date.now()-started};}
+  if(request.reference){if(!base)throw Error('构型已失效');const ref=request.reference.points;if(new Set(ref).size!==ref.length||ref.some(n=>!p.points.includes(n)))throw Error('固定点无效');const v=e.encode(base.positions,base.values);if(e.errors(v).length)throw Error('当前构型已失效');const result=structuredClone(request.previous!);const certificate=result.branches[request.reference.branch].exactCertificate;result.branches[request.reference.branch]=make(v,request.reference.explicit===false&&p.mode==='coordinate'?undefined:ref,result.branches[request.reference.branch].exactValues);result.branches[request.reference.branch].exactCertificate=certificate;if(certificate&&result.exactAnalysis?.state==='finite'){result.branches[request.reference.branch].dof=0;result.branches[request.reference.branch].motionDof=0;}return {...result,elapsed:Date.now()-started};}
   if(request.parameter){
     const move=request.parameter,index=e.variables.findIndex(u=>u.id===move.variable);if(!base||index<0||!Number.isFinite(move.target))throw Error('该数值不是待求参数');
     if(base.constructionParameters?.includes(move.variable)){
       const v=e.encode(base.positions,base.values);v[index]=move.target;
-      const positions=e.model(v).positions;
-      if(e.errors(v).length||base.reference.some(n=>norm(sub(positions[n],base.positions[n]))>3e-6*e.scale))throw Error('该参数值不满足全部条件，已保留原构型');
+      if(e.errors(v).length||!preservesReference(v))throw Error('该参数值不满足全部条件，已保留原构型');
       const result=structuredClone(request.previous!);result.branches[move.branch]={...make(v,base.reference),constructionParameters:[...base.constructionParameters]};
       return {...result,exactAnalysis:undefined,complete:false,precision:'construction' as const,method:'construction' as const,approximationReason:undefined,elapsed:Date.now()-started};
     }
     const exact=exactUpdate(symbolic=>[`${symbolic.tokens[index]}=${move.target}`]);if(exact)return exact;
     const start=e.encode(base.positions,base.values),candidate=[...start];candidate[index]=move.target;
     const hard=(x:number[])=>[...e.residual(x),...base.reference.flatMap(n=>[0,1].map(i=>(e.model(x).positions[n][i]-base.positions[n][i])/e.scale))];
-    let next=candidate;if(e.errors(next).length||size(hard(next))>3e-6)next=minimize(x=>[...hard(x),(x[index]-move.target)/Math.max(1,e.scale)],candidate,deadline);
-    if(e.errors(next).length||size(hard(next))>3e-6||Math.abs(next[index]-move.target)>1e-5*Math.max(1,Math.abs(move.target)))throw Error('该参数值不满足全部条件，已保留原构型');
+    let next=candidate;if(e.errors(next).length||size(hard(next))>3e-6||!preservesReference(next))next=minimize(x=>[...hard(x),(x[index]-move.target)/Math.max(1,e.scale)],candidate,deadline);
+    if(e.errors(next).length||size(hard(next))>3e-6||!preservesReference(next)||Math.abs(next[index]-move.target)>1e-5*Math.max(1,Math.abs(move.target)))throw Error('该参数值不满足全部条件，已保留原构型');
     const result=structuredClone(request.previous!);result.branches[move.branch]=make(next,base.reference);return {...result,exactAnalysis:undefined,complete:false,precision:'approximate',method:'hybrid',approximationReason:'参数改变后进行二维联动校正并回代全部条件。',elapsed:Date.now()-started};
   }
-  if(request.move){if(!base||!p.points.includes(request.move.point)||base.reference.includes(request.move.point))throw Error('该点是固定参照，不能直接拖动');const v=e.encode(base.positions,base.values),locus=base.loci.find(l=>l.point===request.move!.point),raw:[number,number,number]=[request.move.target[0],request.move.target[1],0],target=locus?nearestLocus(locus,raw):raw;
+  if(request.move&&base){const v=e.encode(base.positions,base.values),locus=base.loci.find(l=>l.point===request.move!.point&&l.kind!=='sampled'),raw:[number,number,number]=[request.move.target[0],request.move.target[1],0],target=locus?nearestLocus(locus,raw):raw;
     const axis=Math.abs(target[0]-base.positions[request.move.point][0])>=Math.abs(target[1]-base.positions[request.move.point][1])?0:1;
     if(conicPlan&&request.move.point===conicPlan.point){
       const locus=conicPlan.locus(base.positions[conicPlan.point]),position=nearestLocus(locus,raw),v=e.variables.map(u=>position[u.field==='x'?0:1]);
-      if(e.errors(v).length)throw Error('该位置不满足全部条件，已保留原构型');
-      const result=structuredClone(request.previous!);result.branches[request.move.branch]=make(v,base.reference);
-      return {...result,precision:'construction',method:'construction',approximationReason:undefined,elapsed:Date.now()-started};
+      if(!e.errors(v).length&&preservesReference(v)){
+        const result=structuredClone(request.previous!);result.branches[request.move.branch]=make(v,base.reference);
+        return {...result,precision:'construction',method:'construction',approximationReason:undefined,elapsed:Date.now()-started};
+      }
     }
     const exact=exactUpdate(symbolic=>symbolic.coordinates[request.move!.point]?[`${symbolic.coordinates[request.move!.point][axis]}=${target[axis]}`]:undefined);if(exact)return exact;
     const fixed=(x:number[])=>{const q=e.model(x).positions;return base.reference.flatMap(n=>[0,1].map(i=>(q[n][i]-base.positions[n][i])/e.scale));};
     const hard=(x:number[])=>[...e.residual(x),...fixed(x)],withTarget=(x:number[])=>[...hard(x),...[0,1].map(i=>(e.model(x).positions[request.move!.point][i]-target[i])/e.scale)];
-    let next=minimize(withTarget,v,deadline);if(e.errors(next).length||size(fixed(next))>3e-6)next=minimize(hard,next,deadline);
-    if(e.errors(next).length||size(fixed(next))>3e-6)throw Error('该位置不满足全部条件，已保留上一个可行位置');
+    let next=correct(withTarget,v,Math.min(deadline,Date.now()+Math.max(10,(deadline-Date.now())*.55)));if(e.errors(next).length||!preservesReference(next))next=correct(hard,next,deadline);
+    if(e.errors(next).length||!preservesReference(next))throw Error('该位置不满足全部条件，已保留上一个可行位置');
     const result=structuredClone(request.previous!);result.branches[request.move.branch]=make(next,base.reference);return {...result,exactAnalysis:undefined,complete:false,precision:'approximate',method:'hybrid',approximationReason:'二维约束联立校正，每次移动后回代全部条件。',elapsed:Date.now()-started};
   }
   const accept=(v:number[],exact?:Record<string,AlgebraicValue>,certificate?:ExactCertificate,finite=false)=>{

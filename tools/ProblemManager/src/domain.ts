@@ -1,4 +1,4 @@
-import catalog from "./catalog.json";
+import defaultKnowledgePaths from "./default-knowledge.json";
 
 export const questionTypes = ["单选题", "多选题", "填空题", "解答题"];
 export const bookQuestionTypes = [...questionTypes, "定理证明"];
@@ -21,6 +21,7 @@ export interface Question {
   options: string[];
   answer: string;
   analysis: string;
+  analysis_incomplete?: boolean;
   note: string;
   knowledge_tags: string[];
   method_tags: string[];
@@ -43,6 +44,7 @@ export interface Book extends BasketCollection {
 export interface Library extends BasketCollection {
   questions: Question[];
   books: Book[];
+  local_knowledge_paths?: string[] | null;
   method_tag_library: string[];
   learning_tag_library: string[];
   vmware_profile: Record<string, unknown>;
@@ -82,45 +84,60 @@ export const sorts = {
   difficulty_desc: "难度 · 从高到低",
 };
 export type Sort = keyof typeof sorts;
-export interface Filters { text: string; types: string[]; knowledge: string[]; methods: string[]; sort: Sort }
+export interface Filters { text: string; types: string[]; knowledge: string[]; methods: string[]; onlyUnfinishedAnalysis: boolean; sort: Sort }
 export const newFilters = (book = false): Filters => ({
-  text: "", types: [...(book ? bookQuestionTypes : questionTypes)], knowledge: [], methods: [], sort: "chapter",
+  text: "", types: [...(book ? bookQuestionTypes : questionTypes)], knowledge: [], methods: [],
+  onlyUnfinishedAnalysis: false, sort: "chapter",
 });
 export interface KnowledgeNode { label: string; path: string; children?: KnowledgeNode[] }
 
-export const knowledgeTree: KnowledgeNode[] = Object.entries(catalog.knowledge).map(([book, chapters]) => ({
-  label: book, path: book, children: Object.entries(chapters).map(([chapter, topics]) => {
-    const path = `${book} / ${chapter}`;
-    return { label: chapter, path, children: topics.map(topic => ({ label: topic, path: `${path} / ${topic}` })) };
-  }),
-}));
-export const chapterNodes = knowledgeTree.flatMap(book => book.children ?? []);
-const leafNodes = chapterNodes.flatMap(chapter => chapter.children ?? []);
-const ranks = new Map(leafNodes.map((node, index) => [node.path, index]));
-for (const node of leafNodes) {
-  const parts = node.path.split(" / ");
-  for (const parent of [parts[0], parts.slice(0, 2).join(" / ")]) {
-    if (!ranks.has(parent)) ranks.set(parent, ranks.get(node.path)!);
+export const knowledgeSeparator = " / ";
+export const inKnowledgeBranch = (path: string, parent: string) => path === parent || path.startsWith(parent + knowledgeSeparator);
+const defaultKnowledgeOrder = new Map(defaultKnowledgePaths.map((path, index) => [path, index]));
+
+export function libraryKnowledgeTree(library?: Library): KnowledgeNode[] {
+  const roots: KnowledgeNode[] = [];
+  const byPath = new Map<string, KnowledgeNode>();
+  for (const path of library?.local_knowledge_paths ?? defaultKnowledgePaths) {
+    let parent: KnowledgeNode | undefined;
+    let prefix = "";
+    for (const label of path.split(knowledgeSeparator)) {
+      prefix = prefix ? prefix + knowledgeSeparator + label : label;
+      let node = byPath.get(prefix);
+      if (!node) {
+        node = { path: prefix, label };
+        byPath.set(prefix, node);
+        (parent ? parent.children ??= [] : roots).push(node);
+      }
+      parent = node;
+    }
   }
+  return roots;
 }
-const chapterRank = (question: Question) => Math.min(ranks.size + 1, ...question.knowledge_tags.map(tag => ranks.get(tag) ?? ranks.size + 1));
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
-export function filteredQuestions(questions: Question[], filters: Filters, bookOrder?: Map<string, number>) {
+export function analysisStatus(q: Pick<Question, "analysis" | "analysis_image_paths" | "analysis_incomplete">) {
+  if (!q.analysis.trim() && !q.analysis_image_paths.length) return "未写解析";
+  if (q.analysis_incomplete) return "解析未写完";
+}
+
+export function filteredQuestions(questions: Question[], filters: Filters, bookOrder?: Map<string, number>, knowledgeOrder = defaultKnowledgeOrder) {
   const query = filters.text.trim().toLowerCase();
   const prefixes = filters.knowledge.filter(path => !filters.knowledge.some(parent => path.startsWith(parent + " / ")));
   return questions.map((q, i) => ({ q, i })).filter(({ q }) => {
     const text = [q.stem, q.source, q.created_at, q.difficulty.toFixed(1), q.answer, q.analysis, q.note,
       q.knowledge_tags.join(" "), q.method_tags.join(" ")].join(" ").toLowerCase();
     return (!query || text.includes(query)) && filters.types.includes(q.question_type) &&
-      (!prefixes.length || q.knowledge_tags.some(tag => prefixes.some(prefix => tag.startsWith(prefix)))) &&
+      (!filters.onlyUnfinishedAnalysis || !!analysisStatus(q)) &&
+      (!prefixes.length || q.knowledge_tags.some(tag => prefixes.some(prefix => inKnowledgeBranch(tag, prefix)))) &&
       (!filters.methods.length || q.method_tags.some(tag => filters.methods.includes(tag)));
   }).sort((a, b) => {
     const date = compare(a.q.created_at, b.q.created_at) || a.i - b.i;
     if (filters.sort === "chapter") {
       const aDate = /^\d{4}-\d{2}-\d{2}$/.test(a.q.created_at) ? a.q.created_at : "";
       const bDate = /^\d{4}-\d{2}-\d{2}$/.test(b.q.created_at) ? b.q.created_at : "";
-      const rank = (q: Question) => bookOrder ? bookOrder.get(q.chapter_id ?? "") ?? bookOrder.size : chapterRank(q);
+      const rank = (q: Question) => bookOrder ? bookOrder.get(q.chapter_id ?? "") ?? bookOrder.size
+        : Math.min(knowledgeOrder.size, ...q.knowledge_tags.map(tag => knowledgeOrder.get(tag) ?? knowledgeOrder.size));
       return rank(a.q) - rank(b.q) || compare(bDate, aDate) || b.i - a.i;
     }
     const ordering = (filters.sort.startsWith("difficulty") ? a.q.difficulty - b.q.difficulty : 0) || date;
@@ -146,17 +163,28 @@ export const toggleValue = (list: string[], value: string) =>
 export const basename = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
 
 export const marker = (key: string) => `[[image:${key}]]`;
-export const imageCode = (key: string, width?: number) => `![图片](image:${key})${width == null ? "" : `{width=${width}%}`}`;
-export const imagePattern = () => /!\[[^\]]*\]\(image:([A-Za-z0-9_.-]+)\)(?:\{width=(auto|\d+(?:\.\d+)?%?)\})?|\[\[image:([A-Za-z0-9_.-]+)(?:\|width=(auto|\d+(?:\.\d+)?%?))?\]\]/g;
+export const imageCode = (key: string, width?: number | "auto") => `![图片](image:${key})${width == null ? "" : width === "auto" ? "{width=auto}" : `{width=${width}%}`}`;
+export const imagePattern = () => /!\[[^\]]*\]\(image:([A-Za-z0-9_.-]+)\)(?:\{width=(auto|\d+(?:\.\d+)?%?)\})?|\[\[image:([A-Za-z0-9_.-]+)(?:\|width=(auto|\d+(?:\.\d+)?%?))?\]\](?:\{width=(auto|\d+(?:\.\d+)?%?)\})?/g;
 
 export function matchImage(code: ReadonlyArray<string | undefined>, paths: string[], keys: Record<string, string>) {
   return paths.find(path => keys[path] === (code[1] ?? code[3]) || basename(path) === (code[1] ?? code[3]));
 }
 
 export function codeWidth(code: ReadonlyArray<string | undefined>) {
-  const raw = code[2] ?? code[4];
+  const raw = code[5] ?? code[2] ?? code[4];
   if (!raw || raw === "auto") return undefined;
   return Math.min(100, Math.max(10, Math.round(parseFloat(raw))));
+}
+
+export const imageIdentifier = (path: string, keys: Record<string, string>) => keys[path] ?? basename(path);
+
+export function storedImageWidth(path: string, keys: Record<string, string>, widths: Record<string, number>) {
+  return widths[marker(imageIdentifier(path, keys))] ?? widths[marker(basename(path))];
+}
+
+export function displayImageWidth(code: ReadonlyArray<string | undefined>, path: string, keys: Record<string, string>, widths: Record<string, number>) {
+  if ((code[5] ?? code[2] ?? code[4]) === "auto") return undefined;
+  return codeWidth(code) ?? storedImageWidth(path, keys, widths);
 }
 
 export function applyImageWidths(source: string, paths: string[], keys: Record<string, string>, previous: Record<string, number>) {
@@ -164,7 +192,8 @@ export function applyImageWidths(source: string, paths: string[], keys: Record<s
   for (const code of source.matchAll(imagePattern())) {
     const path = matchImage(code, paths, keys);
     if (!path) continue;
-    const key = marker(keys[path]);
+    const key = marker(imageIdentifier(path, keys));
+    delete result[marker(basename(path))];
     const width = codeWidth(code);
     if (width === undefined) delete result[key];
     else result[key] = width;

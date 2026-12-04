@@ -1,6 +1,6 @@
 import { reflectPosition } from "./advanced";
 import { sampleLocus } from "./locus";
-import { equation, evaluate } from "./expression";
+import { absoluteValueBreakpoints, equation, evaluate } from "./expression";
 import type { DrawingCurve, Vec2 } from "./types";
 import { sampleParametric } from "./parametric";
 import { conicCoefficients } from "./conics";
@@ -104,38 +104,69 @@ export function sampleCurve(
       current = [];
     };
     const value = (t: number) => (parsed.type === "y" ? fn(t, 0) : fn(0, t));
+    const chordTolerance = span / (resolution < 180 ? 600 : 1200);
+    let segments = 0;
     const segment = (
       a: number,
       b: number,
       fa: number,
       fb: number,
       depth: number,
+      fm = value((a + b) / 2),
     ) => {
+      if (++segments % 64 === 0) guard();
       const m = (a + b) / 2,
-        fm = value(m),
-        good = [fa, fb, fm].every(Number.isFinite);
+        left = (a + m) / 2,
+        right = (m + b) / 2,
+        fl = value(left),
+        fr = value(right),
+        good = [fa, fl, fm, fr, fb].every(Number.isFinite);
+      // An inflection, oscillation or narrow peak can agree with the chord at its midpoint.
+      const jump = fb - fa,
+        chordError = Math.max(
+          Math.abs(fl - (fa + jump * 0.25)),
+          Math.abs(fm - (fa + jump * 0.5)),
+          Math.abs(fr - (fa + jump * 0.75)),
+        );
       if (
         !good ||
-        Math.abs(fb - fa) > span * 0.25 ||
-        Math.abs(fm - (fa + fb) / 2) > span * 0.005
+        Math.abs(jump) > span * 0.25 ||
+        chordError > chordTolerance
       ) {
-        if (depth < 9) {
-          segment(a, m, fa, fm, depth + 1);
-          segment(m, b, fm, fb, depth + 1);
-        } else if (good && Math.abs(fb - fa) < span * 0.5) append(b, fb);
-        else split();
+        if (depth < 9 && m > a && m < b) {
+          segment(a, m, fa, fm, depth + 1, fl);
+          segment(m, b, fm, fb, depth + 1, fr);
+        } else if (good && Math.abs(jump) < span * 0.5) {
+          if (left > a && left < m) append(left, fl);
+          if (m > a && m < b) append(m, fm);
+          if (right > m && right < b) append(right, fr);
+          append(b, fb);
+        } else split();
       } else append(b, fb);
     };
+    const breakpoints = [...new Set(absoluteValueBreakpoints(parsed.ast, parsed.type === "y" ? "x" : "y"))]
+      .filter((point) => point > lo && point < hi)
+      .sort((a, b) => a - b);
+    let nextBreakpoint = 0;
     let a = lo,
       fa = value(a);
     append(a, fa);
     for (let i = 1; i <= resolution; i++) {
       if (i % 16 === 0) guard();
-      const b = lo + ((hi - lo) * i) / resolution,
-        fb = value(b);
-      segment(a, b, fa, fb, 0);
-      a = b;
-      fa = fb;
+      const b = i === resolution ? hi : lo + ((hi - lo) * i) / resolution;
+      while (nextBreakpoint < breakpoints.length && breakpoints[nextBreakpoint] <= b) {
+        guard();
+        const point = breakpoints[nextBreakpoint++], fp = value(point);
+        segment(a, point, fa, fp, 0);
+        a = point;
+        fa = fp;
+      }
+      if (b > a) {
+        const fb = value(b);
+        segment(a, b, fa, fb, 0);
+        a = b;
+        fa = fb;
+      }
     }
     split();
   } else {

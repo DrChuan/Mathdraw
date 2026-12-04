@@ -584,6 +584,38 @@
 .draw-svg {
   display: block;
 }
+.draw-capture {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  outline: none;
+}
+.draw-capture > svg {
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+.draw-capture-actions {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid #a1b8a8;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 3px 16px #17352428;
+  font-size: 12px;
+}
 .number-slider { margin-top: 6px; }
 .number-value { font-size: 12px; color: #426554; font-variant-numeric: tabular-nums; }
 .number-slider input[type="range"] { width: 100%; padding: 0; height: 24px; min-height: 0; accent-color: #568873; cursor: ew-resize; }

@@ -1,4 +1,4 @@
-import { formatQuestionMath, questionMathWarnings } from "./ocr-math.ts";
+import { formatQuestionMath, questionMathWarnings } from "./ocr-math";
 export type Region = { id: string; text: string; box: [number, number, number, number] };
 export function ocrRegions(raw:unknown,width:number,height:number):Region[]{
  const found:{text:string;rotate_rect:number[]}[]=[];
@@ -37,7 +37,10 @@ export function textFromOcr(raw: unknown, width: number, height: number) {
     warnings.push("OCR 位置无效，保留题文供核对。");
   }
   const markdown = (value: string) => recognitionText(value.replace(/\\+[()]/g, () => "$").replace(/\\+[\[\]]/g, () => "$$"));
-  let rows = regions.map(region => ({ text: markdown(region.text), regions: [region.id] }));
+  // Only location-based OCR rows can be joined as physical line wraps.
+  let rows = normalizeQuestionParagraphs(regions.map(region => ({
+    text: markdown(region.text), regions: [region.id],
+  })));
   if (!rows.length) {
     let text = replyText(raw).trim();
     try {
@@ -48,9 +51,9 @@ export function textFromOcr(raw: unknown, width: number, height: number) {
     } catch {
       // Keep a plain text reply as-is.
     }
-    rows = [{ text: markdown(text), regions: [] }];
+    rows = [{ text: markdown(text).replace(/\r\n?/g, "\n").replace(/\n(?:[ \t]*\n)+/g, "\n"), regions: [] }];
   }
-  const text = normalizeQuestionParagraphs(rows).map(row => formatQuestionMath(row.text)).join("\n\n").trim();
+  const text = rows.map(row => formatQuestionMath(row.text)).join("\n\n").trim();
   if (!text) throw Error("OCR 未返回题文");
   warnings.push(...questionMathWarnings(text));
   return { text, regions, warnings };

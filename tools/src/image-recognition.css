@@ -1,0 +1,88 @@
+.image-recognition {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px;
+  color: var(--ink, #24313a);
+  background: var(--surface, white);
+  font: 14px system-ui, sans-serif;
+}
+.image-recognition :is(header, footer) {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.image-recognition .recognition-spacer { flex: 1; }
+.image-recognition button {
+  padding: 6px 10px;
+  color: inherit;
+  border: 1px solid var(--line, #dbe3e8);
+  border-radius: 6px;
+  background: var(--surface, white);
+}
+.image-recognition button:disabled { opacity: .55; }
+.image-recognition button:is(.primary, .active) {
+  color: var(--accent-ink, #285747);
+  background: var(--accent-soft, #e6f1ea);
+  border-color: var(--accent-line, #b8d0c4);
+}
+.image-recognition-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  flex: 1 1 0;
+  min-height: 0;
+}
+.image-recognition-grid section {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+.image-recognition-grid :is(.recognition-image, textarea, .recognition-rendered) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  border: 1px solid var(--line, #dbe3e8);
+  border-radius: 6px;
+  overflow: auto;
+}
+.image-recognition-grid textarea {
+  padding: 9px;
+  resize: none;
+  font: 13px/1.5 ui-monospace, monospace;
+}
+.image-recognition-grid .recognition-image { background: var(--soft, #f3f5f3); }
+.image-recognition-grid .recognition-empty { margin: 12px; color: var(--muted, #596a75); }
+.image-recognition-grid .recognition-rendered {
+  padding: 9px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 16px/1.65 "Times New Roman", "Songti SC", SimSun, serif;
+}
+.image-recognition-grid .katex-display { margin: .15em 0; overflow: auto hidden; }
+.image-recognition-grid .source-image { position: relative; touch-action: none; user-select: none; }
+.image-recognition-grid .source-image img { display: block; width: 100%; }
+.image-recognition-grid .source-image.cropping { cursor: crosshair; }
+.image-recognition-grid :is(.crop-region, .ocr-region) {
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid #278d57;
+  background: #42b77a2e;
+}
+.image-recognition footer { min-height: 34px; }
+.image-recognition footer p { margin: 0; overflow-wrap: anywhere; }
+.image-recognition details { flex: none; }
+.image-recognition details ul { max-height: 6em; overflow: auto; margin: 4px 0 0; }
+.tool-window-fallback .image-recognition { width: min(1000px, 84vw); height: min(660px, 75vh); }
+.image-recognition-settings { display: grid; gap: 10px; padding: 12px; }
+.image-recognition-settings label { display: grid; gap: 4px; }
+.image-recognition-settings footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }

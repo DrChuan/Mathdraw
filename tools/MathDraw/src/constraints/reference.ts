@@ -11,6 +11,7 @@ export function referenceChoices(branch:SolutionBranch):string[][] {
 }
 export function driverChoices(branch:SolutionBranch,names:string[]):string[] {
   if((branch.motionDof??branch.dof)===0)return [];
+  if(branch.explicitReference)return names.filter(n=>!branch.reference.includes(n));
   const groups=referenceChoices(branch);
   return names.filter(n=>groups.some(g=>!g.includes(n)));
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { type ImageContext, type Question, codeWidth, errorText, imagePattern, marker, matchImage, title } from "./domain";
+import { type ImageContext, type Question, displayImageWidth, errorText, imageIdentifier, imagePattern, marker, matchImage, storedImageWidth, title } from "./domain";
 import { normalizeFormula, segments, QuestionImage } from "./math";
 import { Check, Modal } from "./ui";
 
@@ -71,9 +71,13 @@ export function ExportDialog({ questions, context, basketName, close, report }: 
   const q = questions.find(q => q.id === selected);
   const imagePaths = q ? [...q.image_paths, ...(settings.include_analysis ? q.analysis_image_paths : [])] : [];
   const path = imagePaths.includes(selectedImage) ? selectedImage : imagePaths[0];
-  const imageKey = path && marker(context.keys[path]);
-  const originalWidth = path && q ? [...q.analysis.matchAll(imagePattern())]
-    .filter(code => matchImage(code, q.analysis_image_paths, context.keys) === path).map(codeWidth).at(-1) ?? q.image_widths[imageKey] : undefined;
+  const imageKey = path && marker(imageIdentifier(path, context.keys));
+  const sourceCode = q && path ? (q.analysis_image_paths.includes(path) ? [q.analysis] : [q.stem, ...q.options])
+    .flatMap(text => [...text.matchAll(imagePattern())])
+    .find(code => matchImage(code, imagePaths, context.keys) === path) : undefined;
+  const originalWidth = path && q ? sourceCode
+    ? displayImageWidth(sourceCode, path, context.keys, q.image_widths)
+    : storedImageWidth(path, context.keys, q.image_widths) : undefined;
   const override = imageKey && widths[selected] ? widths[selected][imageKey] : undefined;
   const width = override === undefined ? originalWidth : override;
 
@@ -138,12 +142,23 @@ export function ExportDialog({ questions, context, basketName, close, report }: 
             <input type="number" min="0" max="250" step="0.5" value={gaps[selected] ?? 0} disabled={order.at(-1) === selected}
               onChange={e => setGaps({ ...gaps, [selected]: Math.min(250, Math.max(0, Number(e.target.value))) })} /></label>}
           {!!imagePaths.length && <>
-            <h4>插图宽度</h4><div className="thumbnails">{imagePaths.map((path, i) => <button key={path + i}
+            <h4>插图缩放</h4><div className="thumbnails">{imagePaths.map((path, i) => <button key={path + i}
               className={path === selectedImage ? "active" : ""} onClick={() => setSelectedImage(path)}>
               <QuestionImage path={path} context={context} thumb />{q?.image_paths.includes(path) ? "题图" : "解析图"} {i + 1}
             </button>)}</div>
-            <div className="row"><input type="range" aria-label="图片宽度" min="10" max="100" value={width ?? 68} onChange={e => resize(Number(e.target.value))} />
-              <input type="number" aria-label="宽度百分比" min="10" max="100" value={width ?? 68} onChange={e => resize(Number(e.target.value))} />%</div>
+            <div className="row"><input type="range" aria-label="图片缩放比例" min="10" max="100" value={width ?? 100} onChange={e => resize(Number(e.target.value))} />
+              <input key={imageKey + ":" + width} type="number" aria-label="原图百分比" min="10" max="100"
+                defaultValue={width ?? ""} placeholder="自动" onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                onBlur={e => {
+                  const value = e.currentTarget.valueAsNumber;
+                  if (!Number.isFinite(value)) {
+                    e.currentTarget.value = width == null ? "" : String(width);
+                    return;
+                  }
+                  const percent = Math.round(Math.max(10, Math.min(100, value)));
+                  e.currentTarget.value = String(percent);
+                  if (percent !== width) resize(percent);
+                }} />%</div>
             <button onClick={() => resize(null)}>恢复自动大小</button>
           </>}
         </div>

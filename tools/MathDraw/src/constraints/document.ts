@@ -58,6 +58,7 @@ export function validateSolutionSet(set:DrawingSolutionSet) {
       const values=planar.encode(b.positions,b.values),calculated=planar.model(values).positions;
       if(names.some(n=>Math.abs(b.positions[n][2])>1e-9||norm(sub(b.positions[n],calculated[n]))>1e-6*Math.max(1,planar.scale))||planar.errors(values).length||b.motionDof!==undefined&&(!Number.isInteger(b.motionDof)||b.motionDof<0)||b.values&&Object.values(b.values).some(v=>!Number.isFinite(v)))throw new Error('保存的二维构型不满足条件');
     }else if(!check.verify(flatten(names,b.positions)).valid)throw new Error("保存的约束构型不满足条件");
+    if(b.explicitReference!==undefined&&typeof b.explicitReference!=='boolean')throw Error('固定参照记录无效');
     if(b.constructionParameters!==undefined&&(!Array.isArray(b.constructionParameters)||b.constructionParameters.length>(planar?.variables.length??0)||b.constructionParameters.some(id=>typeof id!=='string'||!planar?.variables.some(u=>u.id===id&&u.field==='value'))))throw Error('解析构造参数记录无效');
     if(b.adjustableValues!==undefined&&(!Array.isArray(b.adjustableValues)||b.adjustableValues.length>(planar?.variables.length??0)||b.adjustableValues.some(id=>typeof id!=='string'||!planar?.variables.some(u=>u.id===id&&u.field==='value'))))throw Error('可调整参数记录无效');
     if(b.exactValues){
@@ -107,7 +108,8 @@ export function constraintBinding(doc:DrawingDocument,point:DrawingPoint|undefin
   if(!set||set.kind!=='solutionSet')return;
   const name=constraintPointName(set,point);if(!name)return {set,point:'',reference:false,movable:false,input:false};
   const source=set.problem.planar?.document.objects.find(o=>o.id===point.id),input=set.problem.mode==='coordinate'&&!!source&&inputFields(source).some(f=>isPlanarInput(set.problem.planar,point.id,f));
-  const branch=selectedBranch(set);return {set,point:name,input,reference:branch.reference.includes(name),movable:!point.locked&&(input||(branch.motionDof??branch.dof)>0&&!branch.reference.includes(name))};
+  const branch=selectedBranch(set),reference=branch.reference.includes(name);
+  return {set,point:name,input,reference,movable:!point.locked&&(!reference||!branch.explicitReference)&&(input||!reference&&(branch.motionDof??branch.dof)>0)};
 }
 export function restoreConstraintPoints(doc:DrawingDocument):DrawingDocument {
   let changed=false;

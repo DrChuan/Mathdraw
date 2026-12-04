@@ -392,7 +392,10 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
     }
     if app.config().identifier == toolbox::LAUNCHER_ID {
         return toolbox_menu::build(app, &[
-            &toolbox_menu::group(app, "设置", &[("toolbox-rename", "修改工具箱名称…", None)])?,
+            &toolbox_menu::group(app, "设置", &[
+                ("toolbox-rename", "修改工具箱名称…", None),
+                ("toolbox-quote-interval", "设置句子更换间隔…", None),
+            ])?,
             &toolbox_menu::group(app, "更新", &[("toolbox-check-update", "检查更新…", None)])?,
         ]);
     }
@@ -494,13 +497,10 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
                 app,
                 "工具",
                 true,
-                &[&MenuItem::with_id(
-                    app,
-                    "math-drawing",
-                    "数学绘图",
-                    true,
-                    Some("CmdOrCtrl+Shift+D"),
-                )?],
+                &[
+                    &MenuItem::with_id(app, "math-drawing", "数学绘图", true, Some("CmdOrCtrl+Shift+D"))?,
+                    &toolbox_menu::recognition_item(app)?,
+                ],
             )?,
         ],
     )
@@ -508,8 +508,10 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
 fn drawing_standalone(app: &tauri::AppHandle) -> bool {
     matches!(app.config().identifier.as_str(), toolbox::DRAW_ID | toolbox::DRAW_TOOL_ID)
 }
+mod tool_window;
 pub fn run() {
-    let context = tauri::generate_context!();
+    let mut context = tauri::generate_context!();
+    let windows = tool_window::defer_configured_windows(&mut context);
     toolbox_identity::set_application_identity(&context.config().identifier);
     let updater = tauri_plugin_updater::Builder::new();
     #[cfg(target_os = "windows")]
@@ -549,12 +551,14 @@ pub fn run() {
         })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if toolbox_menu::handle_theme(app, id) {
+            if toolbox_menu::handle_recognition(app, id) || toolbox_menu::handle_theme(app, id) {
                 return;
             }
             if app.config().identifier == toolbox::LAUNCHER_ID {
-                if id == "toolbox-rename" && !app.state::<toolbox_update::UpdateState>().busy() {
-                    let _ = app.emit_to("launcher", "toolbox-rename", ());
+                if matches!(id, "toolbox-rename" | "toolbox-quote-interval")
+                    && !app.state::<toolbox_update::UpdateState>().busy()
+                {
+                    let _ = app.emit_to("launcher", id, ());
                 }
                 if id == "toolbox-check-update" {
                     let _ = app.emit_to("launcher", "toolbox-check-update", ());
@@ -613,9 +617,10 @@ pub fn run() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             if app.config().identifier == toolbox::LAUNCHER_ID {
                 app.set_menu(desktop_menu(app.handle())?)?;
+                tool_window::create_configured_windows(app, &windows)?;
                 if let Err(error) = toolbox::restore_launcher_title(app.handle()) {
                     eprintln!("无法恢复工具箱名称：{error}");
                 }
@@ -654,6 +659,7 @@ pub fn run() {
             }
             app.manage(state);
             app.set_menu(desktop_menu(app.handle())?)?;
+            tool_window::create_configured_windows(app, &windows)?;
             if app.config().identifier == toolbox::SLIDES_ID {
                 for arg in std::env::args_os().skip(1) {
                     let path = PathBuf::from(arg);
@@ -667,6 +673,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            tool_window::destroy_tool_window,
+            tool_window::focus_tool_window,
+            tool_window::resize_tool_window,
             bootstrap,
             frontend_ready,
             confirm_exit,
@@ -702,6 +711,8 @@ pub fn run() {
             toolbox::toolbox_launch,
             toolbox::toolbox_get_name,
             toolbox::toolbox_set_name,
+            toolbox::toolbox_get_quote_interval,
+            toolbox::toolbox_set_quote_interval,
             toolbox_menu::toolbox_theme,
             drawing::drawing_recover,
             drawing::drawing_menu_ready,

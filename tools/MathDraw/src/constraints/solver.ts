@@ -151,6 +151,8 @@ function analyze(problem:ConstraintProblem,x:number[],deadline:number,random:()=
   const mobility=localMobility(v=>{const q=[...flat];variables.forEach((index,k)=>q[index]=v[k]);return e.values(q,false);},variables.map(i=>flat[i]),e.scale,Math.max(deadline,Date.now()+80));
   const shape=shapeMobility(v=>e.values(v,false),flat,e.scale,Math.max(deadline,Date.now()+80));
   const dof=shape.dof,motionDof=dof?mobility.dof:0;
+  if(!chosen&&dof>0&&motionDof===0&&reference.length>1)
+    return analyze(problem,flat,deadline,random,{rigid,reference:reference.slice(0,1),rigidityPending});
   const loci=motionDof?analyticLoci(problem,p,reference,e.scale):[];
   // Trace a one-dimensional solution family with a tangent hyperplane
   // corrector. Every stored point comes from a jointly verified configuration.
@@ -211,7 +213,7 @@ export function solveConstraints(request:SolveRequest):ConstraintResult {
   const alternatives=problem.conditions.filter(c=>c.enabled&&c.alternateValue!==undefined);
   if(alternatives.length) {
     const issues=contradictions(problem);if(issues.length)return {branches:[],status:"contradiction",complete:true,attempts:0,elapsed:Date.now()-started,diagnostics:issues};
-    const selected=request.move?.branch??request.reference?.branch,branch=selected===undefined?undefined:request.previous?.branches[selected];
+    const selected=request.move?.branch??request.reference?.branch??request.inputReference?.branch,branch=selected===undefined?undefined:request.previous?.branches[selected];
     if(branch) {
       const flat=flatten(problem.points,branch.positions),conditions=problem.conditions.map(c=>{
         if(c.alternateValue===undefined)return c;
@@ -246,7 +248,7 @@ export function solveConstraints(request:SolveRequest):ConstraintResult {
     // reduce its freedoms; it never relaxes a condition or changes coordinates.
     if(!branch||!Array.isArray(reference)||!reference.length||new Set(reference).size!==reference.length||reference.some(n=>!problem.points.includes(n)))throw new Error("请选择至少一个有效且不重复的固定点");
     const flat=flatten(problem.points,branch.positions);if(!e.verify(flat).valid)throw new Error("当前构型已失效，请重新求解条件");
-    result.branches[request.reference.branch]={...analyze(problem,flat,deadline,random,{...branch,reference:[...reference]}),exactValues:branch.exactValues,exactCertificate:branch.exactCertificate,values:branch.values};
+    result.branches[request.reference.branch]={...analyze(problem,flat,deadline,random,{...branch,reference:[...reference]}),explicitReference:request.reference.explicit??true,exactValues:branch.exactValues,exactCertificate:branch.exactCertificate,values:branch.values};
     result.elapsed=Date.now()-started;
     return result;
   }
@@ -259,7 +261,7 @@ export function solveConstraints(request:SolveRequest):ConstraintResult {
     if(branch.dof===0)throw Error(branch.mobility?.removed?'当前构型在极值或相切处被条件锁定，没有可连续拖动的自由度':'当前形状已固定，整体平移和旋转不计构型自由度');
     if(branch.motionDof===0)throw Error('当前参照下没有可连续拖动的自由度，请减少固定点');
     const fixed=fixedCoordinates(problem.points,branch.positions,branch.reference),index=problem.points.indexOf(request.move.point)*3;
-    const locus=branch.loci.find(l=>l.point===request.move!.point),target=locus?nearestLocus(locus,request.move.target):request.move.target;
+    const locus=branch.loci.find(l=>l.point===request.move!.point&&l.kind!=="sampled"),target=locus?nearestLocus(locus,request.move.target):request.move.target;
     const symbolic=symbolicSpatialEquations(problem,false);
     if(symbolic.complete){
       const additions:string[]=[],rootExpressions=Object.fromEntries(Object.entries(branch.exactCertificate?.roots??{}).filter(([,r])=>r.expression).map(([name,r])=>[name,`(${r.expression})`]));
@@ -271,7 +273,7 @@ export function solveConstraints(request:SolveRequest):ConstraintResult {
       const axis=[0,1,2].sort((a,b)=>Math.abs(target[b]-branch.positions[request.move!.point][b])-Math.abs(target[a]-branch.positions[request.move!.point][a]))[0];
       additions.push(`${symbolic.point(request.move.point)[axis]}=${target[axis]}`);
       const exact=solveExactSystem([...symbolic.sources,...additions],symbolic.tokens,{deadline:Math.min(deadline,Date.now()+Math.max(15,budget*.3)),initial:flatten(problem.points,branch.positions)});
-      const candidates=exact.kind==='finite'&&exact.complete?exact.candidates.filter(c=>e.verify(c.values).valid):[];
+      const candidates=exact.kind==='finite'&&exact.complete?exact.candidates.filter(c=>e.verify(c.values).valid&&[...fixed].every(([i,v])=>c.values[i]===v)):[];
       const prior=flatten(problem.points,branch.positions);candidates.sort((a,b)=>{const targetDistance=(v:number[])=>target.reduce((sum,n,k)=>sum+(v[index+k]-n)**2,0),delta=targetDistance(a.values)-targetDistance(b.values);if(Math.abs(delta)>1e-12*e.scale*e.scale)return delta;const cost=(v:number[])=>v.reduce((sum,n,i)=>sum+(n-prior[i])**2,0);return cost(a.values)-cost(b.values);});
       if(candidates.length){
         const candidate=candidates[0],ids=problem.points.flatMap(n=>[0,1,2].map(k=>`point.${n}.${k}`));branch.positions=positions(problem.points,candidate.values);branch.values=Object.fromEntries(ids.map((id,i)=>[id,candidate.values[i]]));branch.exactValues=Object.fromEntries(Object.entries(candidate.exactValues).map(([token,value])=>[ids[symbolic.tokens.indexOf(token)],value]));branch.exactCertificate=candidate.certificate;branch.residual=e.verify(candidate.values).max;
@@ -294,7 +296,7 @@ export function solveConstraints(request:SolveRequest):ConstraintResult {
       plan.solutions.sort((a,b)=>cost(a)-cost(b));if(plan.solutions.length)direct=plan.solutions[0];
     }
     const directCheck=e.verify(flatten(problem.points,direct));
-    if(directCheck.valid){invalidateExact();branch.positions=direct;branch.residual=directCheck.max;result.elapsed=Date.now()-started;return result;}
+    if(directCheck.valid&&branch.reference.every(n=>direct[n].every((v,i)=>v===branch.positions[n][i]))){invalidateExact();branch.positions=direct;branch.residual=directCheck.max;result.elapsed=Date.now()-started;return result;}
     const moveScale=locus&&["circle","sphere","segment"].includes(locus.kind)?locus.radius:e.scale;
     const extra=(x:number[])=>target.map((v,k)=>(x[index+k]-v)/moveScale);
     let x=minimize(e.values,flatten(problem.points,branch.positions),deadline,fixed,extra);

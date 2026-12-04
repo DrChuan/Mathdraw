@@ -452,3 +452,9 @@
   background-color: color-mix(in srgb, white 68%, var(--toolbox-soft, #e9f1e9));
   border-color: var(--toolbox-border, #dce3db);
 }
+
+/* Captured label drags must hide the cursor over every SVG child too. */
+.draw-svg.dragging-point-label,
+.draw-svg.dragging-point-label * {
+  cursor: none !important;
+}

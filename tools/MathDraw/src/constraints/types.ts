@@ -50,6 +50,8 @@ export interface SolutionBranch {
   rigidityPending?: boolean;
   /** Motion allowed by the chosen fixed reference, separate from shape DOF. */
   motionDof?:number;
+  /** True when the user chose the fixed points for this configuration. */
+  explicitReference?:boolean;
   mobility?:{version:1|2;linear:number;removed:number;checked:boolean};
   /** Numeric unknown IDs with local motion under the current reference (Worker analysis). */
   adjustableValues?:string[];
@@ -73,7 +75,8 @@ export interface ConstraintResult {
 export interface SolveRequest {
   id: number; problem: ConstraintProblem; budget?: number; previous?: ConstraintResult;
   move?: {point:string; target:Vec3; branch:number}; seed?: number;
-  reference?: {branch:number; points:string[]};
+  reference?: {branch:number; points:string[]; explicit?:boolean};
+  inputReference?: {branch:number};
   parameter?: {variable:string;target:number;branch:number};
   trace?:{point:string;branch:number};
   refreshMobility?:boolean;
