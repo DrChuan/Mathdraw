@@ -24,6 +24,7 @@ const windows = process.platform === "win32" || crossWindows;
 const npm = process.platform === "win32" ? "cmd.exe" : "npm";
 const cache = join(root, ".build-cache");
 const env = { ...process.env };
+const macSigningIdentity = env.APPLE_SIGNING_IDENTITY?.trim() || "-";
 if (flags.has("--help")) {
   console.log("node scripts/build-toolbox.mjs [--run | --plan | --check-config | --universal | --cross-windows | --signed]");
   process.exit(0);
@@ -105,7 +106,6 @@ const launcher = {
     bundle: {
       shortDescription: "数学工具箱",
       createUpdaterArtifacts: false,
-      macOS: { signingIdentity: "-" },
       resources: null,
     },
   },
@@ -121,6 +121,7 @@ function configFor(entry) {
     ...entry.config,
     bundle: {
       ...entry.config.bundle,
+      ...(mac ? { macOS: { ...entry.config.bundle.macOS, signingIdentity: macSigningIdentity } } : {}),
       icon: ["icon.png", "icon.icns", "icon.ico"].map(name => join(iconOutput, entry.name, name)),
     },
     productName: entry.name,
@@ -152,6 +153,7 @@ const hash = createHash("sha256")
   .update(localSourceHash(questions))
   .update(hashInputs(drawing, launcherInputs))
   .update(readFileSync(import.meta.filename))
+  .update(mac ? macSigningIdentity : "")
   .update(readFileSync(join(root, "scripts/build-cache.mjs")))
   .update(hashInputs(drawing, ["PaperManager", "src/toolboxTheme.ts", "src/ToolWindow.tsx"]))
   .update(windows ? readFileSync(join(root, "scripts", "toolbox-windows.nsh")) : "");
@@ -226,7 +228,9 @@ function entryFingerprint(entry) {
   const frontend = entry === launcher ? hashInputs(drawing, launcherInputs) : frontendHashes.get(entry.project);
   const native = entry.project === drawing
     ? ["src-tauri", "MathDraw/native", "MathSlides/native"]
-    : ["ProblemManager/src-tauri", "PaperManager/native"];
+    : ["ProblemManager/src-tauri", "PaperManager/native",
+      ...["cloud", "tool_window", "toolbox_identity", "toolbox_menu", "toolbox_lifecycle"]
+        .map(name => `src-tauri/src/${name}.rs`)];
   // Exclude generated Cargo outputs by listing native inputs explicitly.
   const nativeFiles = native.flatMap(path => path.endsWith("src-tauri")
     ? ["Cargo.toml", "Cargo.lock", "build.rs", "tauri.conf.json", "src", "capabilities", "icons", "installer"].map(file => join(path, file))
@@ -325,7 +329,8 @@ try {
     const bundle = join(stage, "MathToolbox.app");
     run("/usr/bin/ditto", [artifactFor(launcher), bundle]);
     run("/usr/bin/ditto", [toolBin, join(bundle, "Contents", "Helpers")]);
-    run("/usr/bin/codesign", ["--force", "--sign", "-", bundle]);
+    const signingOptions = macSigningIdentity === "-" ? [] : ["--options", "runtime", "--timestamp"];
+    run("/usr/bin/codesign", ["--force", "--sign", macSigningIdentity, ...signingOptions, bundle]);
     run("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
     if (signing) {
       const archive = "MathToolbox.app.tar.gz";

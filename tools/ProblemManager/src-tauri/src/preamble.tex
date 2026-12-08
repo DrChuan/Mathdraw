@@ -31,10 +31,10 @@
 \zref@addprop{savepos}{abspage}
 \makeatother
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{0.25em}
-\linespread{1.38}
-\setlength{\lineskip}{6pt}
-\setlength{\lineskiplimit}{5pt}
+\setlength{\parskip}{0.04em}
+\linespread{1.18}
+\setlength{\lineskip}{5pt}
+\setlength{\lineskiplimit}{3pt}
 \pagestyle{empty}
 \IfFontExistsTF{Times New Roman}{
   \setmainfont[NFSSFamily=pmTimes]{Times New Roman}
@@ -121,9 +121,9 @@
 \makeatother
 \color{black}
 \newlength{\PMQuestionIndent}
-\setlength{\PMQuestionIndent}{1.5em}
+\setlength{\PMQuestionIndent}{2.1em}
 \newlength{\PMOptionTextIndent}
-\setlength{\PMOptionTextIndent}{1.5em}
+\setlength{\PMOptionTextIndent}{2.1em}
 \newcommand{\PMOptionLabelWidth}{1.6em}
 \newcommand{\PMLabelIndent}{4.6em}
 \newcommand{\PMOptionCell}[2]{%
@@ -131,15 +131,61 @@
     \hangindent=\PMOptionLabelWidth\hangafter=1\noindent\makebox[\PMOptionLabelWidth][l]{#1.}#2%
   }%
 }
-\newcommand{\PMOptionBlock}[1]{%
-  \par\noindent\hspace*{\PMOptionTextIndent}\begin{minipage}{\dimexpr\linewidth-\PMOptionTextIndent\relax}#1\end{minipage}\par%
+\newlength{\PMOptionWidth}
+\newlength{\PMOptionMax}
+\newlength{\PMOptionGap}
+\setlength{\PMOptionGap}{0.65em}
+\newcommand{\PMOptionColumnWidth}[1]{%
+  \dimexpr(\linewidth-\PMOptionGap*(#1-1))/#1\relax
 }
-\newcommand{\PMQuestionLine}[3]{%
-  \par\settowidth{\PMQuestionIndent}{#1．}\setlength{\PMOptionTextIndent}{\PMQuestionIndent}%
-  \noindent\hangindent=\PMQuestionIndent\hangafter=1%
+\newcommand{\PMMeasureOption}[1]{%
+  \settowidth{\PMOptionWidth}{#1}%
+  \ifdim\PMOptionWidth>\PMOptionMax\setlength{\PMOptionMax}{\PMOptionWidth}\fi
+}
+\newcommand{\PMChooseOptions}[6]{%
+  \begingroup
+  \setlength{\PMOptionMax}{0pt}#3%
+  \addtolength{\PMOptionMax}{\PMOptionLabelWidth}%
+  \advance\linewidth by -\PMOptionTextIndent
+  \ifdim\PMOptionMax>\PMOptionColumnWidth{#1}%
+    \ifdim\PMOptionMax>\PMOptionColumnWidth{#2}%
+      \endgroup#6%
+    \else
+      \endgroup#5%
+    \fi
+  \else
+    \endgroup#4%
+  \fi
+}
+\newcommand{\PMOptionTable}[2]{%
+  \par\noindent\hspace*{\PMOptionTextIndent}%
+  \begin{minipage}[t]{\dimexpr\linewidth-\PMOptionTextIndent\relax}
+    \setlength{\tabcolsep}{0pt}%
+    \setlength{\extrarowheight}{1pt}%
+    \begin{tabular}[t]{@{}*{\numexpr#1-1\relax}{>{\RaggedRight\arraybackslash}p{\PMOptionColumnWidth{#1}}@{\hspace{\PMOptionGap}}}>{\RaggedRight\arraybackslash}p{\PMOptionColumnWidth{#1}}@{}}
+      #2%
+    \end{tabular}%
+  \end{minipage}\par
+}
+\newcommand{\PMQuestionAnchor}[1]{%
   \zsavepos{pm-pos-#1}\hypertarget{pm-question-#1}{}\bookmark[dest=pm-question-#1,level=0]{第#1题}%
-  \makebox[\PMQuestionIndent][l]{#1．}#2#3\par%
 }
+\newcommand{\PMQuestionLabel}[2]{\mbox{#1.\ifnum#2=1\relax\hspace{\fontdimen2\font}\fi}}
+\newcommand{\PMQuestionLine}[4][1]{%
+  \par\addvspace{0.3em}%
+  \settowidth{\PMQuestionIndent}{\PMQuestionLabel{#2}{#1}}\setlength{\PMOptionTextIndent}{\PMQuestionIndent}%
+  \noindent\hangindent=\PMQuestionIndent\hangafter=1%
+  \PMQuestionAnchor{#2}\PMQuestionLabel{#2}{#1}#3#4\par%
+}
+\newcommand{\PMQuestionContinuation}[1]{%
+  \par\begingroup\leftskip=\PMQuestionIndent\noindent#1\par\endgroup%
+}
+\newcommand{\PMAnswerQuestion}[4][1]{%
+  \par\addvspace{0.6em}\noindent
+  \PMQuestionAnchor{#2}\PMQuestionLabel{#2}{#1}#3#4\par%
+}
+\newcommand{\PMAnswerContinuation}[1]{\par\noindent#1\par}
+\newcommand{\PMSubquestion}[1]{\par\noindent\hspace*{2em}#1\par}
 \newcommand{\PMLabelLine}[2]{%
   \par\noindent\hangindent=\PMLabelIndent\hangafter=1\textbf{#1：}#2\par%
 }

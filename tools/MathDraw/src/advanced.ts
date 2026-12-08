@@ -6,12 +6,14 @@ import { conicCoefficients } from "./conics";
 import { lineConic } from "./quadratic";
 
 /** Serialize the restricted AST, preserving explicit multiplication and substitutions. */
-export function expressionText(ast: ReturnType<typeof equation>["ast"], vars: Record<string,string> = {}): string {
-  if(ast.type === "number") return String(ast.value);
+export function expressionText(ast: ReturnType<typeof equation>["ast"], vars: Record<string,string> = {}, preserveExact = false): string {
+  const child = (node: typeof ast) => expressionText(node, vars, preserveExact);
+  if(ast.type === "number") return preserveExact ? ast.constant ?? ast.literal ?? String(ast.value) : String(ast.value);
   if(ast.type === "variable") return vars[ast.name] ?? ast.name;
-  if(ast.type === "unary") return `(${ast.sign < 0 ? "-" : "+"}${expressionText(ast.value,vars)})`;
+  if(ast.type === "unary") return `(${ast.sign < 0 ? "-" : "+"}${child(ast.value)})`;
   if(ast.type === "binary") {
-    const a=expressionText(ast.left,vars),b=expressionText(ast.right,vars);
+    const a=child(ast.left),b=child(ast.right);
+    if(preserveExact)return `(${a}${ast.op}${b})`;
     const av=Number(a),bv=Number(b);
     if(Number.isFinite(av)&&Number.isFinite(bv)){const n=evaluate(ast);if(Number.isFinite(n))return String(n);}
     if(ast.op==="*"&&(a==="0"||b==="0"))return "0";
@@ -21,7 +23,7 @@ export function expressionText(ast: ReturnType<typeof equation>["ast"], vars: Re
     if(ast.op==="*"&&a==="1")return b;
     return `(${a}${ast.op}${b})`;
   }
-  return `${ast.name}(${ast.args.map(a=>expressionText(a,vars)).join(",")})`;
+  return `${ast.name}(${ast.args.map(child).join(",")})`;
 }
 export function reflectedCoordinates(a:Vec2,b:Vec2):[string,string] {
   const dx=b[0]-a[0],dy=b[1]-a[1],n=dx*dx+dy*dy;

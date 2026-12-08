@@ -3,7 +3,7 @@
   "windows": [
     "main"
   ],
-  "permissions": [
+  "permissions": ["core:window:allow-set-title", 
     "core:event:default",
     "core:window:allow-destroy",
     "clipboard-manager:allow-read-text",

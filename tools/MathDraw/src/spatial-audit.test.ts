@@ -102,5 +102,5 @@ it('intersects spatial circles in distinct local bases without flattening skew l
  const g=resolveGeometry(d);expect(g.errors.size).toBe(0);
  const ps=d.objects.filter(o=>o.kind==='point'&&o.construction.type==='intersection');expect(ps).toHaveLength(2);
  for(const p of ps){const q=g.points.get(p.id)!.p;expect(q[1]).toBeCloseTo(0,10);expect((q[0]-1)**2+(q[2]-1)**2).toBeCloseTo(2,7);expect((q[0]-2)**2+(q[2]-1)**2).toBeCloseTo(2,7);}
- const next=addDefinitions(d,'L=(0,2,0)','M=(2,2,0)','s=Line(L,M)');expect(()=>applyDefinition(next,'Intersect(c,s)')).toThrow(/平面/);
+ const next=addDefinitions(d,'L=(0,2,0)','M=(2,2,0)','s=Line(L,M)');expect(()=>applyDefinition(next,'Intersect(c,s)')).toThrow(/没有交点/);
 });

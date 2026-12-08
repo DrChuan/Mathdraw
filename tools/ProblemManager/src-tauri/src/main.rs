@@ -2,6 +2,10 @@
 #[path = "../../../src-tauri/src/tool_window.rs"]
 mod tool_window;
 
+#[path = "../../../src-tauri/src/cloud.rs"]
+mod cloud;
+mod cloud_library;
+mod library_share;
 mod backup;
 mod export;
 mod images;
@@ -33,6 +37,7 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
                     &[
                         ("paper-training", "定时训练…", None),
                         ("paper-statistics", "完成情况统计", None),
+                        ("paper-compose", "组卷", None),
                     ],
                 )?,
                 &edit(app, &[])?,
@@ -99,6 +104,13 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            cloud::cloud_account,
+            cloud::cloud_share_register,
+            cloud::cloud_share_contacts,
+            cloud::cloud_share_send,
+            cloud::cloud_share_inbox,
+            cloud::cloud_share_read,
+            cloud::cloud_share_accept,
             tool_window::destroy_tool_window,
             tool_window::focus_tool_window,
             tool_window::resize_tool_window,
@@ -108,11 +120,19 @@ fn main() {
             library::save_library,
             library::read_image,
             papers::load_papers,
+            papers::load_training_draft,
+            papers::save_training_draft,
             papers::save_paper_question,
             papers::save_paper_review,
             papers::bind_free_training,
             papers::change_paper_trash,
             papers::read_paper_image,
+            cloud_library::cloud_library_versions,
+            cloud_library::cloud_library_stamp,
+            cloud_library::cloud_library_probe,
+            library_share::cloud_library_share_payload,
+            library_share::cloud_library_receive,
+            cloud_library::cloud_sync_library,
             backup::backup_library,
             backup::restore_library,
             export::render_export,

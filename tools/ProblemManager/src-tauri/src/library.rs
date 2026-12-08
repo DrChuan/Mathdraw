@@ -52,7 +52,7 @@ pub struct Question {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chapter_id: Option<String>,
     #[serde(flatten)]
-    extra: BTreeMap<String, Value>,
+    pub(crate) extra: BTreeMap<String, Value>,
 }
 
 impl Question {
@@ -89,7 +89,7 @@ pub struct Basket {
     pub name: String,
     pub question_ids: Vec<String>,
     #[serde(flatten)]
-    extra: BTreeMap<String, Value>,
+    pub(crate) extra: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -193,7 +193,7 @@ impl Library {
         Ok((library, had_legacy_tree || removed_tags))
     }
 
-    fn clean_knowledge_tags(&mut self) -> bool {
+    pub(crate) fn clean_knowledge_tags(&mut self) -> bool {
         let paths = self.local_knowledge_paths.as_deref().unwrap_or(default_knowledge_paths());
         let allowed: HashSet<&str> = paths.iter().map(String::as_str).collect();
         let mut changed = false;
@@ -587,7 +587,9 @@ impl Store {
 fn initialize(root: &Path, source: &Path, file: &Path) -> Result<()> {
     if !source.join("questions.json").is_file() {
         let library = Library::parse(include_bytes!("../../src/sample.json"))?;
-        return atomic_write(file, &serde_json::to_vec_pretty(&library).map_err(error)?);
+        let bytes = serde_json::to_vec_pretty(&library).map_err(error)?;
+        atomic_write(&root.join(".cloud-sample"), format!("{:x}", Sha256::digest(&bytes)).as_bytes())?;
+        return atomic_write(file, &bytes);
     }
     let source = source.canonicalize().map_err(error)?;
     let original = fs::read(source.join("questions.json")).map_err(error)?;

@@ -1,13 +1,16 @@
-import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { ShareDialog, ShareInbox, type ShareRequest } from "../../src/CloudShare";
+import { CloudLibrary } from "../../src/CloudPanel";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { libraryInvoke as invoke } from "../../src/libraryInvoke";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { uid, errorText, type ImageContext, type Question } from "../../ProblemManager/src/domain";
+import { uid, errorText, keyForImage, type ImageContext, type Question } from "../../ProblemManager/src/domain";
 import { QuestionContent } from "../../ProblemManager/src/math";
 import { Editor, dirty, finalQuestion, makeDraft, type Draft } from "../../ProblemManager/src/editor";
 import { Icon, Modal } from "../../ProblemManager/src/ui";
 import { completionDate } from "./paper-review";
-import { PaperTraining, TimeTransfer, defaultNumbers, type TrainingTarget } from "./paper-training";
+import { PaperTraining, TimeTransfer, defaultNumbers, type TrainingDraft, type TrainingTarget } from "./paper-training";
 import { PaperTimeline, formatDuration, questionTimes, sequentialTimeline, transferTiming, type QuestionTiming } from "./paper-timeline";
+import { PaperCompose, readCompositionManual, saveCompositionManual } from "./paper-compose";
 import { PaperStats } from "./paper-stats";
 import "./papers.css";
 
@@ -169,7 +172,7 @@ function ReviewEditor({ paper, close, save, history, selectHistory, readOnly = f
   </Modal>;
 }
 
-const paperContext: ImageContext = { keys: {}, imageCommand: "read_paper_image" };
+const emptyImageKeys: ImageContext["keys"] = {};
 
 const mockCities = ["杭州", "绍兴", "嘉兴", "宁波", "温州", "金华", "南京", "徐州", "无锡", "泰州", "连云港", "广州", "台州", "南昌", "武汉"];
 
@@ -189,10 +192,10 @@ function compactStem(stem: string) {
     .trim();
 }
 
-function PaperEditor({ question, save, close }: {
-  question: Question; save: (q: Question) => void; close: () => void;
+function PaperEditor({ question, context, save, close }: {
+  question: Question; context: ImageContext; save: (q: Question) => void; close: () => void;
 }) {
-  const [draft, setDraft] = useState<Draft | null>(() => makeDraft(question, paperContext.keys, true));
+  const [draft, setDraft] = useState<Draft | null>(() => makeDraft(question, context.keys, true));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [discard, setDiscard] = useState(false);
@@ -203,7 +206,7 @@ function PaperEditor({ question, save, close }: {
     if (saving || !draft?.q.stem.trim()) return;
     setSaving(true);
     setError("");
-    const next = finalQuestion(draft, paperContext.keys);
+    const next = finalQuestion(draft, context.keys);
     try {
       await invoke("save_paper_question", { question: next, images: draft.files });
       save(next);
@@ -216,7 +219,7 @@ function PaperEditor({ question, save, close }: {
   return <Modal title={question.source} wide onClose={cancel}>
     <div className="paper-edit">
       <fieldset disabled={saving || discard}>
-        <Editor draft={draft} update={setDraft} keys={paperContext.keys} imageCommand={paperContext.imageCommand}
+        <Editor draft={draft} update={setDraft} keys={context.keys} imageCommand={context.imageCommand}
           methods={[]} report={error => setError(errorText(error))} />
       </fieldset>
     </div>
@@ -303,6 +306,7 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
 }) {
   const [catalog, setCatalog] = useState<Paper[]>();
   const [error, setError] = useState("");
+  const [sharing, setSharing] = useState<ShareRequest | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [kind, setKind] = useState<Paper["kind"]>("official");
   const [year, setYear] = useState("");
@@ -310,15 +314,45 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
   const [paperId, setPaperId] = useState("");
   const [number, setNumber] = useState<number>();
   const [expanded, setExpanded] = useState<number[]>([]);
+  const [composing, setComposing] = useState(false);
+  const [manual, setManual] = useState(readCompositionManual);
+  function updateManual(next: Map<string, boolean>) {
+    try {
+      saveCompositionManual(next);
+      setManual(next);
+    } catch (e) {
+      report(`无法保存手动调整。 ${errorText(e)}`);
+    }
+  }
+  function changeManual(id: string, include?: boolean) {
+    const next = new Map(manual);
+    if (include === undefined) next.delete(id);
+    else next.set(id, include);
+    updateManual(next);
+  }
   const [statistics, setStatistics] = useState(false);
   const [status, setStatus] = useState("");
   const [reviewing, setReviewing] = useState<Paper>();
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [trainingId, setTrainingId] = useState<string>();
+  const [trainingDraft, setTrainingDraft] = useState<TrainingDraft | null>();
+  const [trainingDraftError, setTrainingDraftError] = useState("");
+  const pendingTrainingWrite = useRef<Promise<void>>(Promise.resolve());
+  const persistTraining = useCallback((id: string, draft?: TrainingDraft) => {
+    const write = pendingTrainingWrite.current.catch(() => undefined)
+      .then(() => invoke<void>("save_training_draft", { id, draft: draft ?? null }));
+    pendingTrainingWrite.current = write;
+    return write;
+  }, []);
+  const loadTrainingDraft = useCallback(() => {
+    setTrainingDraftError("");
+    void invoke<TrainingDraft | null>("load_training_draft").then(setTrainingDraft, e => setTrainingDraftError(errorText(e)));
+  }, []);
+  useEffect(loadTrainingDraft, [loadTrainingDraft]);
   const [trainingReview, setTrainingReview] = useState<{ paper: ReviewPaper; resume: () => void }>();
   const [binding, setBinding] = useState<Paper>();
   const [loadingBinding, setLoadingBinding] = useState(false);
-  const [editing, setEditing] = useState<{ paperId: string; question: Question }>();
+  const [editing, setEditing] = useState<{ paperId: string; question: Question; context: ImageContext }>();
   const [trashOpen, setTrashOpen] = useState(false);
   const [removal, setRemoval] = useState<PaperRemoval>();
   const [trashBusy, setTrashBusy] = useState(false);
@@ -331,16 +365,22 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
     return () => { active = false; };
   }, [attempt]);
 
-  const startTraining = () => { if (catalog || error) setTrainingId(current => current ?? uid()); };
+  const startTraining = () => {
+    if (trainingDraftError) { loadTrainingDraft(); return; }
+    if (trainingDraft !== undefined && (catalog || error)) {
+      setTrainingId(current => current ?? trainingDraft?.id ?? uid());
+    }
+  };
   useEffect(() => {
     let active = true;
     let stop: (() => void) | undefined;
     void getCurrentWindow().listen<string>("paper-menu-action", ({ payload }) => {
       if (payload === "training") startTraining();
-      if (payload === "statistics") setStatistics(true);
+      if (payload === "statistics") { setComposing(false); setStatistics(true); }
+      if (payload === "compose" && catalog) setComposing(true);
     }).then(unlisten => { if (active) stop = unlisten; else unlisten(); }).catch(console.error);
     return () => { active = false; stop?.(); };
-  }, [catalog, error]);
+  }, [catalog, error, trainingDraft, trainingDraftError, loadTrainingDraft]);
 
   const category = catalog?.filter(p => !p.trashed && p.kind === kind) ?? [];
   const years = [...new Set(category.map(p => p.year))];
@@ -348,8 +388,22 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
   const scopedPapers = category.filter(p => (!year || p.year === Number(year)) && (!region || p.region === region));
   const papers = scopedPapers.filter(p => !status || (status === "done" ? p.review?.done : !p.review?.done));
   const paper = papers.find(p => p.id === paperId);
+  const [paperImages, setPaperImages] = useState<{ paper: Paper; keys: ImageContext["keys"] }>();
+  useEffect(() => {
+    if (!paper) return;
+    let active = true;
+    const paths = new Set(paper.rows.flatMap(({ question }) => [...question.image_paths, ...question.analysis_image_paths]));
+    void Promise.all([...paths].map(async path => [path, await keyForImage(path)] as const))
+      .then(entries => { if (active) setPaperImages({ paper, keys: Object.fromEntries(entries) }); })
+      .catch(cause => { if (active) console.error("无法读取套卷配图编号", cause); });
+    return () => { active = false; };
+  }, [paper]);
+  const paperContext: ImageContext = {
+    keys: paperImages && paperImages.paper === paper ? paperImages.keys : emptyImageKeys,
+    imageCommand: "read_paper_image",
+  };
   const rows = paper?.rows.filter(row => number === undefined || row.number === number) ?? [];
-  const selectPaper = (id: string) => { setStatistics(false); setPaperId(id); setNumber(undefined); setExpanded([]); };
+  const selectPaper = (id: string) => { setComposing(false); setStatistics(false); setPaperId(id); setNumber(undefined); setExpanded([]); };
 
   function prepareTrainingReview(target: TrainingTarget, timing: QuestionTiming[], resume: () => void) {
     const times = questionTimes(timing);
@@ -379,6 +433,8 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
         : [saved, ...items];
     });
     if (fromTraining) {
+      if (trainingId) void persistTraining(trainingId).catch(e => report(errorText(e)));
+      setTrainingDraft(null);
       setTrainingReview(undefined);
       setTrainingId(undefined);
       setKind(saved.kind);
@@ -446,6 +502,7 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
   }
 
   return <div className="workspace">
+    <ShareDialog request={sharing} close={() => setSharing(null)} />
     <aside className="sidebar scroll">
       <nav className="workspace-nav" aria-label="套卷分类">
         <button className={kind === "official" ? "active" : ""} onClick={() => {
@@ -459,6 +516,11 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
         }}>自由训练</button>
       </nav>
       <section>
+        <CloudLibrary disabled={busy || !!editing || !!reviewing || !!trainingReview || !!trainingId || !!binding}
+          reloadLibrary={async () => {
+            try { setCatalog((await invoke<Paper[]>("load_papers")).sort(comparePapers)); setError(""); }
+            catch (cause) { if (catalog) throw cause; }
+          }} />
         <button disabled={!catalog} onClick={() => { setTrashError(""); setTrashOpen(true); }}>垃圾箱</button>
         <label>年份<select value={year} onChange={e => { setYear(e.target.value); selectPaper(""); }}>
           <option value="">全部年份</option>
@@ -469,7 +531,9 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
           {regions.map(item => <option key={item}>{item}</option>)}
         </select></label>}
       </section>
-      <section><button className={statistics ? "active" : ""} onClick={() => setStatistics(true)}>完成情况统计</button>
+      <section>
+        <button className={composing ? "active" : ""} disabled={!catalog} onClick={() => setComposing(true)}>组卷</button>
+        <button className={!composing && statistics ? "active" : ""} onClick={() => { setComposing(false); setStatistics(true); }}>完成情况统计</button>
         <label>完成状态<select value={status} onChange={e => { setStatus(e.target.value); selectPaper(""); }}>
           <option value="">全部状态</option><option value="done">已完成</option><option value="pending">未完成</option>
         </select></label>
@@ -485,10 +549,37 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
     </aside>
     <main className="paper-main">
       <header className="paper-header">
+        <div className="paper-inbox"><ShareInbox closeAfterReceive receive={async (note, content) => {
+          if (editing || reviewing || trainingId || busy || (!catalog && !error)) throw Error("请先完成当前操作");
+          await invoke("cloud_library_receive", { id: note.id, content, paper: true });
+          const latest = await invoke<Paper[]>("load_papers");
+          const received = latest.find(item => item.id === `shared-${note.id}` && !item.trashed);
+          if (!received) throw Error("暂时无法在试卷库中找到接收的试卷，请重试");
+          setCatalog(latest.sort(comparePapers));
+          setError("");
+          setKind(received.kind);
+          setYear("");
+          setRegion("");
+          setStatus("");
+          selectPaper(received.id);
+          report(`已接收《${received.title}》`);
+          window.dispatchEvent(new Event("mathtool-library-changed"));
+          return true;
+        }} /></div>
         <div className="eyebrow">{kind === "official" ? "高考真题" : kind === "mock" ? "模拟题" : "自由训练"}</div>
-        <h1>{statistics ? "完成情况统计" : paper?.title ?? "套卷整理"}</h1>
-        <button className="primary" disabled={!!trainingId || (!catalog && !error)} onClick={startTraining}>定时训练</button>
-        {!statistics && paper && <div className="row wrap paper-controls">
+        <h1>{composing ? "组卷" : statistics ? "完成情况统计" : paper?.title ?? "套卷整理"}</h1>
+        <div className="paper-primary-actions">
+          <button className="primary"
+            disabled={!!trainingId || (!catalog && !error) || (trainingDraft === undefined && !trainingDraftError)}
+            onClick={startTraining}>
+            {trainingDraftError ? "重试读取训练进度" : trainingDraft ? "恢复定时训练" : "定时训练"}
+          </button>
+          {!composing && !statistics && paper && <button onClick={() => setSharing({
+            title: paper.title, content: () => invoke<string>("cloud_library_share_payload", { kind: "paper", id: paper.id }),
+          })}>分享套卷</button>}
+        </div>
+        {trainingDraftError && <p role="alert">无法读取训练进度。{trainingDraftError}</p>}
+        {!composing && !statistics && paper && <div className="row wrap paper-controls">
           {paper.kind !== "training" && <label>查看<select value={number ?? ""} onChange={e => setNumber(e.target.value ? Number(e.target.value) : undefined)}>
             <option value="">整卷</option>
             {paper.rows.map(row => <option key={row.number} value={row.number}>第 {row.number} 题</option>)}
@@ -501,7 +592,8 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
           <button onClick={() => confirmRemoval(paper, "trash")}>移入垃圾箱…</button>
         </div>}
       </header>
-      <div className="paper-sheet scroll" key={paper?.id + ":" + number}>
+      {composing && catalog ? <PaperCompose papers={catalog} manual={manual} changeManual={changeManual}
+        clear={() => updateManual(new Map())} report={report} /> : <div className="paper-sheet scroll" key={paper?.id + ":" + number}>
         {!catalog && <div className="empty">{error || "正在载入套卷…"}
           {error && <p><button onClick={() => { setError(""); setAttempt(value => value + 1); }}>重试</button></p>}
         </div>}
@@ -512,12 +604,18 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
             {section && section !== rows[i - 1]?.section && <h2 className="paper-section">{section}</h2>}
             <article className="paper-question">
               <div className="paper-question-tools">
+                {question.stem.trim() && <label className="compose-paper-pick" title="手动勾选组卷">
+                  <input type="checkbox" aria-label={`手动勾选第 ${n} 题组卷`} checked={manual.get(question.id) === true}
+                    onChange={e => changeManual(question.id, e.target.checked ? true : undefined)} />
+                </label>}
                 <button className="quiet paper-question-action" disabled={busy || addedIds.has(question.id)}
                   title={addedIds.has(question.id) ? "已加入总题库" : "加入总题库"}
                   aria-label={addedIds.has(question.id) ? `第 ${n} 题已加入总题库` : `将第 ${n} 题加入总题库`}
                   onClick={() => void add({ ...question, stem: compactStem(question.stem) })}><Icon name="plus" /></button>
-                <button className="quiet paper-question-action" disabled={busy || !!editing} title="编辑"
-                  aria-label={`编辑第 ${n} 题`} onClick={() => setEditing({ paperId: paper!.id, question })}><Icon name="edit" /></button>
+                <button className="quiet paper-question-action"
+                  disabled={busy || !!editing || (paperContext.keys === emptyImageKeys && !!(question.image_paths.length || question.analysis_image_paths.length))}
+                  title="编辑" aria-label={`编辑第 ${n} 题`}
+                  onClick={() => setEditing({ paperId: paper!.id, question, context: paperContext })}><Icon name="edit" /></button>
               </div>
               <QuestionContent q={{ ...question, stem: compactStem(question.stem) }} context={paperContext}
                 details={open} omitEmpty={false} stemPrefix={<strong className="paper-question-number">{n}.</strong>} />
@@ -530,11 +628,13 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
             </article>
           </div>;
         })}
-      </div>
+      </div>}
     </main>
-    {trainingId && <PaperTraining papers={(catalog ?? []).filter(item => !item.trashed && item.kind !== "training")}
+    {trainingId && <PaperTraining trainingId={trainingId} restored={trainingDraft ?? undefined}
+      papers={(catalog ?? []).filter(item => !item.trashed && item.kind !== "training")}
       selected={paper?.kind === "training" ? undefined : paper}
-      close={() => setTrainingId(undefined)} finish={prepareTrainingReview} />}
+      close={draft => { setTrainingDraft(draft ?? null); setTrainingId(undefined); }}
+      persist={persistTraining} finish={prepareTrainingReview} />}
     {trainingReview && <ReviewEditor paper={trainingReview.paper} timed resume={() => {
       trainingReview.resume();
       setTrainingReview(undefined);
@@ -564,7 +664,7 @@ export function PaperWorkspace({ add, addedIds, busy, report }: {
       paper={historyIndex < 0 ? reviewing : { ...reviewing, review: reviewing.review_history?.[historyIndex] }}
       history={reviewing.review_history} selectHistory={setHistoryIndex} readOnly={historyIndex >= 0}
       close={() => setReviewing(undefined)} save={saveReview} />}
-    {editing && <PaperEditor question={editing.question} close={() => setEditing(undefined)} save={question => {
+    {editing && <PaperEditor question={editing.question} context={editing.context} close={() => setEditing(undefined)} save={question => {
       setCatalog(current => current?.map(item => item.id === editing.paperId ? {
         ...item, rows: item.rows.map(row => row.question.id === question.id ? { ...row, question } : row),
       } : item));

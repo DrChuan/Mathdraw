@@ -13,5 +13,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["src", "MathDraw/src", "MathSlides/src", "vite.config.ts"]
+  "include": ["src", "MathDraw/src", "MathDraw/web", "MathSlides/src", "vite.config.ts"]
 }

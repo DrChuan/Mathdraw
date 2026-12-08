@@ -1,3 +1,6 @@
+import { ShareDialog, ShareInbox, type ShareRequest } from "../../src/CloudShare";
+import { useCloudWindowTitle } from "../../src/cloudAccount";
+import { CloudDocuments, cloudWriteMessage, recoverCloudBinding, rememberCloudBinding, saveCloudDocument, type CloudVersion, type CloudWrite } from "../../src/CloudPanel";
 import { ToolWindow } from "../../src/ToolWindow";
 import {useState,useRef,useEffect,useCallback,lazy,Suspense} from 'react';
 import {invoke,isTauri} from '@tauri-apps/api/core';
@@ -24,10 +27,12 @@ import './slides.css';
 const DrawingEditor=lazy(()=>import('./DrawingEditor')); 
 export default function SlidesApp(){
  const [deck,setDeck]=useState<Deck>(()=>{try{return parseDeck(localStorage.getItem('tms-recovery')??'');}catch{return newDeck();}}),[page,setPage]=useState(0),[selected,select]=useState<string[]>([]),[editing,edit]=useState<string|null>(null),[board,editBoard]=useState<string|null>(null),[error,setError]=useState(''),[status,setStatus]=useState(''),[path,setPath]=useState<string|null>(null),[zoom,setZoom]=useState(.65),[drawingEditor,setDrawingEditor]=useState<string|null>(null),[tableEditing,setTableEditing]=useState<string|null>(null),[guides,setGuides]=useState<Guide[]>([]),[fontInput,setFontInput]=useState(defaultTextFont),[importing,setImporting]=useState(false),[importReport,setImportReport]=useState<string[]>([]),[showImportReport,setShowImportReport]=useState(false);
+ const [sharing,setSharing]=useState<ShareRequest|null>(null);
+ const [cloudBase,setCloudBase]=useState<CloudVersion|null>(null);
  const selectionRange=useRef<Range|null>(null),textStart=useRef<Deck|null>(null);
  const recoveryReady=useRef(!isTauri()),recoveryQueue=useRef<Promise<unknown>>(Promise.resolve());
  const history=useRef<Deck[]>([]),future=useRef<Deck[]>([]),deckRef=useRef(deck),saved=useRef(''),editor=useRef<HTMLDivElement>(null),file=useRef<HTMLInputElement>(null),stage=useRef<HTMLDivElement>(null),clipboard=useRef<{slideId:string;items:Item[]}>({slideId:'',items:[]}),gesture=useRef<Deck|null>(null),pageRef=useRef(page);pageRef.current=page;
- deckRef.current=deck;useEffect(()=>{document.title=deck.title+' · TranMathSlides';if(isTauri())void getCurrentWindow().setTitle(deck.title+' · TranMathSlides');},[deck.title]);
+ deckRef.current=deck;useCloudWindowTitle(deck.title+' · TranMathSlides');
  const s=deck.slides[Math.min(page,deck.slides.length-1)],active=s.items.find(i=>i.id===selected[0]);
  const update=useCallback((d:Deck,record=true)=>{if(record){history.current.push(deckRef.current);if(history.current.length>100)history.current.shift();future.current=[];}deckRef.current=d;setDeck(d);},[]);
  const patch=(id:string,p:Partial<Item>,record=true)=>update({...deckRef.current,slides:deckRef.current.slides.map((s,n)=>n===page?{...s,items:s.items.map(i=>i.id===id?{...i,...p,...(p.rows&&i.tableLayout?{tableLayout:resizedTableLayout(i.tableLayout,p.rows)}:{})}:i)}:s)},record);
@@ -43,13 +48,20 @@ export default function SlidesApp(){
  const redo=()=>{const d=future.current.pop();if(d){history.current.push(deckRef.current);setDeck(d);deckRef.current=d;}};
  const report=(e:unknown)=>setError(e instanceof Error?e.message:String(e));
  const settleBoards=async()=>{await Promise.all(deckRef.current.slides.flatMap(s=>s.items.filter(i=>i.drawing).map(i=>settleConstraintMotions(i.drawing!.id))));};
- const save=async(as=false)=>{try{commit();await settleBoards();const text=JSON.stringify(deckRef.current);const p=await saveFile(deckRef.current.title,text,'tms',as?null:path);if(p||!isTauri()){setPath(p);saved.current=text;setStatus('已保存');}}catch(e){report(e);}};
- const load=useCallback(async(content:string,p:string|null=null)=>{try{const next=parseDeck(content);if(JSON.stringify(deckRef.current)!==saved.current&&deckRef.current.slides.some(s=>s.items.length)&&!confirm('打开另一份课件？当前课件尚未保存，建议先保存。'))return;const before=deckRef.current;await fitOfficeText(next);if(deckRef.current!==before){setStatus('课件已变化，请重新打开文件');return;}update(next);setPage(0);select([]);edit(null);editBoard(null);setPath(p);saved.current=JSON.stringify(next);setError('');}catch(e){report(e);}},[update]);
+ const bindCloud=(version:CloudVersion|null)=>{setCloudBase(version);rememberCloudBinding('slides',deckRef.current.slides[0].id,version);};
+ const savedToCloud=(content:string,result:CloudWrite)=>{bindCloud(result.version);saved.current=content;setStatus(cloudWriteMessage(result));};
+ const save=async(as=false)=>{try{commit();await settleBoards();const text=JSON.stringify(deckRef.current);
+   if(cloudBase&&!as){savedToCloud(text,await saveCloudDocument(deckRef.current.title,text,cloudBase));return;}
+   const p=await saveFile(deckRef.current.title,text,'tms',as?null:path);
+   if(p||!isTauri()){setPath(p);if(as)bindCloud(null);saved.current=text;setStatus('已保存');}
+ }catch(e){report(e);}};
+ const load=useCallback(async(content:string,p:string|null=null,recover=false)=>{try{const next=parseDeck(content);if(JSON.stringify(deckRef.current)!==saved.current&&deckRef.current.slides.some(s=>s.items.length)&&!confirm('打开另一份课件？当前课件尚未保存，建议先保存。'))return false;const before=deckRef.current;await fitOfficeText(next);if(deckRef.current!==before){setStatus('课件已变化，请重新打开文件');return false;}update(next);setPage(0);select([]);edit(null);editBoard(null);setPath(p);const previous=recover?recoverCloudBinding('slides',next.slides[0].id):null;setCloudBase(previous);if(!recover)rememberCloudBinding('slides',next.slides[0].id,null);saved.current=JSON.stringify(next);setError('');return true;}catch(e){report(e);return false;}},[update]);
  const open=async()=>{try{if(isTauri()){const f=await invoke<{content:string;path:string}|null>('slides_open');if(f)load(f.content,f.path);}else{file.current!.accept='.tms';file.current!.click();}}catch(e){report(e);}};
  const importFile=async(f:File)=>{if(importing)return;try{if(f.size>100*1024*1024)throw Error('文件超过 100MB');if(f.name.toLowerCase().endsWith('.tms'))load(await f.text());else if(f.name.toLowerCase().endsWith('.pptx')){setImporting(true);try{const result=await importPptx(f,(n,total)=>setStatus(`正在导入 PPTX：${n} / ${total} 页…`));await load(JSON.stringify(result.deck));setImportReport(result.warnings);setStatus(`PPTX 已导入：${result.deck.slides.length} 页。${result.warnings.find(w=>w.startsWith('已恢复'))??''}`);}finally{setImporting(false);}}else if(f.name.toLowerCase().endsWith('.json')){const d=normalizeDrawing(JSON.parse(await f.text()) as DrawingDocument);add('drawing',{drawing:d,w:640,h:400});}else if(/^image\/(png|jpeg|webp|gif)$/.test(f.type)){const reader=new FileReader();reader.onload=()=>add('image',{src:String(reader.result)});reader.readAsDataURL(f);}else throw Error('支持 .tms、.pptx、Mathdraw JSON 和图片');}catch(e){report(e);}};
  const exportHtml=async()=>{try{commit();await settleBoards();const frozen=await snapshotDeck(deckRef.current);await saveFile(deckRef.current.title,offlineHtml(frozen),'html');setStatus('已导出离线演示：打开 HTML 后点击“开始放映”');}catch(e){report(e);}};
  const preview=async()=>{try{commit();await settleBoards();const frozen=await snapshotDeck(deckRef.current),html=offlineHtml(frozen);if(isTauri()){await invoke('slides_preview',{content:html});return;}const blob=new Blob([html],{type:'text/html'}),url=URL.createObjectURL(blob);window.open(url,'_blank');setTimeout(()=>URL.revokeObjectURL(url),60000);}catch(e){report(e);}};
- const newPresentation=()=>{if(confirm('新建课件？请先保存当前内容。')){update(newDeck());setPage(0);setPath(null);select([]);}};
+ useEffect(()=>{if(recoveryReady.current&&cloudBase)rememberCloudBinding('slides',deck.slides[0].id,cloudBase);},[deck.slides,cloudBase]);
+ const newPresentation=()=>{if(confirm('新建课件？请先保存当前内容。')){update(newDeck());setPage(0);setPath(null);bindCloud(null);select([]);}};
  const pickingAsset=useRef(false);
  const chooseFile=async(kind:'pptx'|'image'|'board')=>{
   if(importing||pickingAsset.current)return;
@@ -90,7 +102,7 @@ export default function SlidesApp(){
  void listen<keyof typeof actions>('slides-action',event=>{
   if(Object.hasOwn(actionsRef.current,event.payload))void actionsRef.current[event.payload]();
  }).then(own);
- void invoke<{content:string;path:string}|null>('slides_ready').then(async f=>{if(f)await load(f.content,f.path);else{const before=deckRef.current;try{const recovered=await invoke<string|null>('slides_recover');if(recovered&&deckRef.current===before){await load(recovered);saved.current='';setStatus('已恢复上次课件，请保存 .tms 文件');}}catch(e){report(e);}}recoveryReady.current=true;}).catch(report);
+ void invoke<{content:string;path:string}|null>('slides_ready').then(async f=>{if(f)await load(f.content,f.path);else{const before=deckRef.current;try{const recovered=await invoke<string|null>('slides_recover');if(recovered&&deckRef.current===before){await load(recovered,null,true);saved.current='';setStatus('已恢复上次课件，请保存 .tms 文件');}}catch(e){report(e);}}recoveryReady.current=true;}).catch(report);
  void getCurrentWindow().onCloseRequested(closeHandler({dirty:()=>JSON.stringify(deckRef.current)!==saved.current,confirm:()=>confirmDialog('课件尚未保存到 .tms 文件。关闭后保留自动恢复副本，仍要关闭吗？',{title:'关闭 TranMathSlides',kind:'warning',okLabel:'关闭窗口',cancelLabel:'继续编辑'}),flush:async()=>{if(!recoveryReady.current)return;const content=JSON.stringify(deckRef.current);recoveryQueue.current=recoveryQueue.current.catch(()=>{}).then(()=>invoke('slides_recover_save',{content}));await recoveryQueue.current;},error:e=>setError(`关闭前保留恢复副本失败，请先保存课件：${String(e)}`)})).then(own).catch(report);
  return()=>{disposed=true;stops.forEach(f=>f());};},[load]);
  useEffect(()=>{const key=(e:KeyboardEvent)=>{if((e.target as HTMLElement).closest('.tms-inline-board'))return;const typing=(e.target as HTMLElement).closest('input,textarea,[contenteditable=true]');const cmd=e.ctrlKey||e.metaKey;
@@ -119,7 +131,19 @@ export default function SlidesApp(){
  };
  const align=(axis:'left'|'center'|'right'|'top'|'middle'|'bottom')=>{const targets=s.items.filter(i=>selected.includes(i.id));if(!targets.length)return;const minX=Math.min(...targets.map(i=>i.x)),maxX=Math.max(...targets.map(i=>i.x+i.w)),minY=Math.min(...targets.map(i=>i.y)),maxY=Math.max(...targets.map(i=>i.y+i.h));update({...deck,slides:deck.slides.map((s,n)=>n===page?{...s,items:s.items.map(i=>!selected.includes(i.id)?i:{...i,x:axis==='left'?minX:axis==='right'?maxX-i.w:axis==='center'?(minX+maxX-i.w)/2:i.x,y:axis==='top'?minY:axis==='bottom'?maxY-i.h:axis==='middle'?(minY+maxY-i.h)/2:i.y})}:s)});};
  return <div className="tms-app" onDragOver={e=>{e.preventDefault();}} onDrop={e=>{e.preventDefault();if(e.dataTransfer.files[0])void importFile(e.dataTransfer.files[0]);}}>
+ <ShareDialog request={sharing} close={()=>setSharing(null)} />
  <header><strong>MathSlides</strong><input aria-label="课件名称" value={deck.title} onChange={e=>update({...deck,title:e.target.value})}/>
+ <CloudDocuments base={cloudBase} setBase={bindCloud} saved={savedToCloud} disabled={importing}
+   snapshot={async()=>{commit();await settleBoards();return {title:deckRef.current.title,content:JSON.stringify(deckRef.current)};}}
+   load={async content=>!!await load(content)} />
+ {isTauri()&&<>
+   <button onClick={()=>setSharing({title:deck.title,content:async()=>{commit();await settleBoards();return JSON.stringify(deckRef.current);}})}>分享课件</button>
+   <ShareInbox destinations={["下载到本地","保存到云端"]} receive={async(_note,content,destination)=>{
+     const next=parseDeck(content);
+     return destination===0 ? !!await saveFile(next.title,content,'tms',null)
+       : !!(await saveCloudDocument(next.title,content,null)).version;
+   }} />
+ </>}
  {!isTauri()&&<><button onClick={actions.new}>新建</button><button onClick={actions.open}>打开 .tms</button>
  <button onClick={actions.save}>保存</button><button onClick={actions['save-as']}>另存为</button>
  <button disabled={importing} onClick={actions['import-pptx']}>导入 PPTX</button>

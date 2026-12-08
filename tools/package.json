@@ -1,6 +1,6 @@
 {
   "name": "mathtool-desktop",
-  "version": "1.0.3",
+  "version": "1.0.9",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +8,8 @@
     "build": "npm run build:player && tsc --noEmit && vite build",
     "desktop": "tauri dev",
     "bundle": "tauri build",
+    "drawing:web:dev": "vite --config MathDraw/web/vite.config.ts",
+    "drawing:web:build": "tsc --noEmit && vite build --config MathDraw/web/vite.config.ts",
     "drawing:dev": "tauri dev --config MathDraw/tauri.conf.json",
     "bundle:drawing": "tauri build --config MathDraw/tauri.conf.json",
     "test": "vitest run",

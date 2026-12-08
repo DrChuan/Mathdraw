@@ -7,6 +7,9 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+ring = "0.17"
+keyring = { version = "3.6", features = ["apple-native", "windows-native"] }
+quick-xml = { version = "0.38", features = ["serialize"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"

@@ -7,12 +7,17 @@ import { Check, Modal } from "./ui";
 type Settings = { title: string; include_analysis: boolean; include_note: boolean; leave_solution_space: boolean };
 type Location = { index: number; page: number; top: number };
 type Preview = { ticket: string; pages: string[]; locations: Location[]; pdf?: string };
+const annotationFields = [["source", "来源"], ["number", "原题号"], ["time", "用时"], ["score", "上次得分"]] as const;
+type AnnotationField = typeof annotationFields[number][0];
+type PaperAnnotation = Record<AnnotationField, string>;
 type Widths = Record<string, Record<string, number | null>>;
 
-export function ExportDialog({ questions, context, basketName, close, report }: {
-  questions: Question[]; context: ImageContext; basketName: string; close: () => void; report: (text: unknown) => void;
+export function ExportDialog({ questions, context, basketName, paperAnnotations, close, report }: {
+  questions: Question[]; context: ImageContext; basketName: string; paperAnnotations?: Record<string, PaperAnnotation>; close: () => void; report: (text: unknown) => void;
 }) {
-  const [settings, setSettings] = useState<Settings>({ title: "高中数学题目", include_analysis: false, include_note: false, leave_solution_space: false });
+  const [settings, setSettings] = useState<Settings>({ title: paperAnnotations ? basketName : "高中数学题目", include_analysis: false, include_note: false, leave_solution_space: false });
+  const [fields, setFields] = useState<Record<AnnotationField, boolean>>({ source: true, number: true, time: true, score: true });
+  const [optionRows, setOptionRows] = useState<Record<string, number>>({});
   const [started, setStarted] = useState(false);
   const [order, setOrder] = useState(() => questions.map(q => q.id));
   const [selected, setSelected] = useState(questions[0]?.id ?? "");
@@ -34,7 +39,11 @@ export function ExportDialog({ questions, context, basketName, close, report }: 
     }
     return entries;
   }, [questions]);
-  const signature = JSON.stringify([settings, order, gaps, widths]);
+  const annotations = paperAnnotations && Object.fromEntries(Object.entries(paperAnnotations).map(([id, values]) => {
+    const parts = annotationFields.flatMap(([key]) => fields[key] ? [values[key]] : []);
+    return [id, parts.length ? `（${parts.join("·")}）` : ""];
+  }));
+  const signature = JSON.stringify([settings, order, gaps, widths, annotations, optionRows]);
   useEffect(() => {
     if (!started) return;
     let current = true;
@@ -43,7 +52,7 @@ export function ExportDialog({ questions, context, basketName, close, report }: 
       const compile = async () => {
         if (!current) return;
         try {
-          const preview = await invoke<Preview>("render_export", { spec: { ...settings, question_ids: order, gaps, widths, math } });
+          const preview = await invoke<Preview>("render_export", { spec: { ...settings, question_ids: order, gaps, widths, math, paper_annotations: annotations, option_rows: optionRows } });
           if (current) {
             setRendered({ preview, order, signature });
             setStatus(preview.pages.length ? `共 ${order.length} 道题 · ${preview.pages.length} 页` :
@@ -120,11 +129,18 @@ export function ExportDialog({ questions, context, basketName, close, report }: 
     finally { setSaving(false); }
   }
 
+  const annotationOptions = paperAnnotations && <fieldset className="export-annotations">
+    <legend>题号后的标注</legend>
+    {annotationFields.map(([key, label]) => <Check key={key} value={fields[key]}
+      onChange={() => setFields(current => ({ ...current, [key]: !current[key] }))}>{label}</Check>)}
+  </fieldset>;
+
   return <Modal title={started ? `预览排版 · ${basketName}` : "导出选项"} wide={started} onClose={close}>
     {!started ? <div className="modal-content">
       <label>标题<input value={settings.title} onChange={e => setSettings({ ...settings, title: e.target.value })} /></label>
       {([["include_analysis", "导出答案和解析"], ["include_note", "导出备注"], ["leave_solution_space", "为解答题留答题空白"]] as const)
         .map(([key, label]) => <Check key={key} value={settings[key]} onChange={() => setSettings({ ...settings, [key]: !settings[key] })}>{label}</Check>)}
+      {annotationOptions}
     </div> : <>
       <p className="export-status" role="status">{status || "正在准备排版…"}</p>
       <div className="export-grid">
@@ -133,14 +149,28 @@ export function ExportDialog({ questions, context, basketName, close, report }: 
             <button disabled={order.indexOf(selected) >= order.length - 1} onClick={() => move(selected, order.indexOf(selected) + 1)}>下移</button></div>
           <div className="export-order scroll">{order.map((id, i) => {
             const q = questions.find(q => q.id === id)!;
-            return <button key={id} className={id === selected ? "active" : ""} draggable
+            const count = q.options.slice(0, 6).filter(option => option.trim()).length;
+            const choice = q.question_type === "单选题" || q.question_type === "多选题";
+            return <div className="export-order-item" key={id}><button className={id === selected ? "active" : ""} draggable
               onDragStart={e => { drag.current = id; e.dataTransfer.setData("text/plain", id); }}
               onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); move(drag.current, i); drag.current = ""; }}
-              onClick={() => { setSelected(id); jump(id); }}>{title(q, i)}</button>;
+              onClick={() => { setSelected(id); jump(id); }}>{title(q, i)}</button>
+              {choice && count > 1 && <select aria-label={`第 ${i + 1} 题选项行数`} value={optionRows[id] ?? 0}
+                onChange={e => {
+                  const rows = Number(e.target.value);
+                  setOptionRows(current => ({ ...current, [id]: rows }));
+                  setSelected(id);
+                }}>
+                <option value={0}>自动行数</option>
+                {Array.from({ length: count }, (_, index) => index + 1).map(rows =>
+                  <option key={rows} value={rows}>{rows} 行</option>)}
+              </select>}
+            </div>;
           })}</div>
           {selected && <label>与下一题的额外留白（mm）
             <input type="number" min="0" max="250" step="0.5" value={gaps[selected] ?? 0} disabled={order.at(-1) === selected}
               onChange={e => setGaps({ ...gaps, [selected]: Math.min(250, Math.max(0, Number(e.target.value))) })} /></label>}
+          {annotationOptions}
           {!!imagePaths.length && <>
             <h4>插图缩放</h4><div className="thumbnails">{imagePaths.map((path, i) => <button key={path + i}
               className={path === selectedImage ? "active" : ""} onClick={() => setSelectedImage(path)}>

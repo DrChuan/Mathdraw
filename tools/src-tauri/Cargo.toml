@@ -1,6 +1,6 @@
 [package]
 name = "mathtool"
-version = "1.0.3"
+version = "1.0.9"
 description = "Mathtool mathematics toolbox"
 edition = "2021"
 
@@ -12,6 +12,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+ring = "0.17"
+keyring = { version = "3.6", features = ["apple-native", "windows-native"] }
+tempfile = "3"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
@@ -29,5 +32,3 @@ tauri-plugin-updater = "2"
 base64 = "0.22"
 png = "0.17"
 
-[dev-dependencies]
-tempfile = "3"

@@ -34,6 +34,8 @@ ProblemManager 和 PaperManager 直接使用旧版桌面题库的数据目录。
 
 产物位于 `产物/toolbox/<版本>/release/`。本机复用原有更新签名密钥，也可通过 `TAURI_SIGNING_PRIVATE_KEY_PATH` 或 `TAURI_SIGNING_PRIVATE_KEY` 指定密钥。GitHub 使用 `toolbox-v<版本>` 标签，更新清单 `latest-toolbox.json` 随安装包一起上传到 GitHub Release。尚无启动器更新入口的旧安装需要先手动换装一次。
 
+在 macOS 发布机安装 Developer ID Application 证书后，设置 `APPLE_SIGNING_IDENTITY` 为该证书的名称或指纹。启动器和四个子工具会用同一签名身份打包。后续更新沿用该身份，以便 macOS 保留钥匙串授权。从临时签名切换时，macOS 可能会要求为各应用重新授权一次。未设置时，构建继续使用临时签名。
+
 仅准备本地签名包时，可运行 `node scripts/release-toolbox.mjs`。已有签名包且需单独发布时，可运行 `node scripts/release-toolbox.mjs --reuse --publish`。
 
 ### 增量构建

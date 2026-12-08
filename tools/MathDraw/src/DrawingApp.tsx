@@ -1,3 +1,8 @@
+import { rasterThumbnail } from "./cloudThumbnail";
+import { CloudDrawDirectory, type DrawingEntry } from "./CloudDrawDirectory";
+import { ShareDialog, ShareInbox, type ShareRequest } from "../../src/CloudShare";
+import { useCloudWindowTitle } from "../../src/cloudAccount";
+import { cloudWriteMessage, recoverCloudBinding, rememberCloudBinding, type CloudVersion, type CloudWrite } from "../../src/CloudPanel";
 import { ToolWindow } from "../../src/ToolWindow";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
@@ -70,6 +75,20 @@ export default function DrawingApp() {
     }, 500);
     return () => { disposed = true; clearInterval(timer); };
   }, [ready]);
+  const [cloudMode, setCloudMode] = useState<"save" | "browse" | null>(null);
+  const [sharing, setSharing] = useState<ShareRequest | null>(null);
+  const [cloudBase, setCloudBase] = useState<CloudVersion | null>(null);
+  const bindCloud = (version: CloudVersion | null) => {
+    setCloudBase(version);
+    rememberCloudBinding("draw", docRef.current.id, version);
+  };
+  const savedToCloud = (content: string, result: CloudWrite) => {
+    bindCloud(result.version);
+    savedText.current = content;
+    setHistoryTick(value => value + 1);
+    setStatus(cloudWriteMessage(result));
+    void recoverSave().catch(error => setError(message(error)));
+  };
   const [intent, setIntent] = useState<Intent | null>(null),
     intentRef = useRef<Intent | null>(null),
     closeLock = useRef(false),
@@ -99,12 +118,9 @@ export default function DrawingApp() {
   const [version,setVersion]=useState("");
   useEffect(()=>{void getVersion().then(setVersion).catch(()=>{});},[]);
   const dirty = stringify(doc) !== savedText.current;
-  useEffect(()=>{
-    if(!ready)return;
-    const name=file.path?.split(/[\\/]/).at(-1)??doc.title;
-    const state=busy?"处理中":dirty?"未保存":Object.keys(drafts).length?"未完成定义":"已保存";
-    void getCurrentWindow().setTitle(`${name} · ${state}${legacy?" · 旧格式":""} — MathDraw ${version}`).catch(e=>setError(`窗口标题更新失败：${message(e)}`));
-  },[ready,file.path,doc.title,dirty,busy,Object.keys(drafts).length,legacy,version]);
+  const title = file.path?.split(/[\\/]/).at(-1) ?? doc.title;
+  const saveStatus = busy ? "处理中" : dirty ? "未保存" : Object.keys(drafts).length ? "未完成定义" : "已保存";
+  useCloudWindowTitle(ready ? `${title} · ${saveStatus}${legacy ? " · 旧格式" : ""} — MathDraw ${version}` : "MathDraw");
   useEffect(() => {
     const closeMenus = (e: PointerEvent) => document.querySelectorAll<HTMLDetailsElement>(".drawing-app details.view-options[open]")
       .forEach(menu => { if (!menu.contains(e.target as Node)) menu.open = false; });
@@ -216,6 +232,8 @@ export default function DrawingApp() {
     setExpressionProblem("");
     docRef.current = parsed;
     setDoc(parsed);
+    setCloudBase(recovered ? recoverCloudBinding("draw", parsed.id) : null);
+    if (!recovered) rememberCloudBinding("draw", parsed.id, null);
     setFile({ path: loaded.path, hash: loaded.hash });
     fileRef.current = { path: loaded.path, hash: loaded.hash };
     savedText.current = recovered
@@ -257,7 +275,22 @@ export default function DrawingApp() {
     );
     return () => clearTimeout(timer);
   }, [doc, file, ready, recoverSave, drafts]);
+  useEffect(() => {
+    if (isTauri() || !ready) return;
+    const saveWhenHidden = () => {
+      if (document.visibilityState === "hidden") {
+        void recoverSave().catch(e => setError(`恢复草稿保存失败：${message(e)}`));
+      }
+    };
+    document.addEventListener("visibilitychange", saveWhenHidden);
+    return () => document.removeEventListener("visibilitychange", saveWhenHidden);
+  }, [ready, recoverSave]);
   const loadFonts = useCallback(async () => {
+    if (!isTauri()) {
+      await document.fonts.ready;
+      setFontsReady(true);
+      return;
+    }
     setFontsReady(false);
     try {
       const fonts =
@@ -322,7 +355,7 @@ export default function DrawingApp() {
   );
   const sceneText = scene.texts.map((t) => labelPlainText(t.text)).join("");
   useEffect(() => {
-    if (!fontsReady) return;
+    if (!fontsReady || !isTauri()) return;
     let active = true;
     const timer = setTimeout(() => {
       void invoke<string>("drawing_check_text", { text: sceneText })
@@ -450,6 +483,7 @@ export default function DrawingApp() {
     [performIntent],
   );
   useEffect(() => {
+    if (!isTauri()) return;
     let cancelled = false;
     const stops: (() => void)[] = [];
     const setup = async () => {
@@ -588,9 +622,52 @@ export default function DrawingApp() {
       setBusy(false);
     }
   };
+  async function cloudSnapshot() {
+    flushEditor.current?.();
+    await settleConstraintMotions(docRef.current.id);
+    const current = docRef.current;
+    const content = stringify(current);
+    const source = exportSvg(sceneFor(current, curveResults, size), current, size);
+    const thumbnail = await rasterThumbnail(source);
+    return { content, title: current.title, thumbnail };
+  }
+
+  function openCloud(content: string, version: CloudVersion) {
+    flushEditor.current?.();
+    if (savedText.current !== stringify(docRef.current) && !window.confirm("打开云端绘图？当前更改尚未保存。")) return false;
+    install({ content, path: null, hash: null });
+    bindCloud(version);
+    return true;
+  }
+
+  function shareFilename(name: string) {
+    const safe = name.trim().replace(/[\\/:*?"<>|]/g, "＿").replace(/[. ]+$/, "");
+    return safe.slice(0, 60) || "未命名绘图";
+  }
+
+  function shareCloud(row: DrawingEntry, rows: DrawingEntry[]) {
+    setSharing({
+      title: row.name,
+      content: async () => {
+        const seen = new Set<string>();
+        const items: { path: string[]; content: string | null; thumbnail: string }[] = [];
+        async function collect(entry: DrawingEntry, parent: string[]) {
+          if (seen.has(entry.id)) return;
+          seen.add(entry.id);
+          const path = [...parent, shareFilename(entry.name.replace(/ · 并行版本$/, ""))];
+          const data = entry.version ? await invoke<{ content: string }>("cloud_open_document", { id: entry.version.id }) : null;
+          items.push({ path, content: data?.content ?? null, thumbnail: entry.thumbnail });
+          if (entry.folder) for (const child of rows.filter(item => item.parent === entry.id)) await collect(child, path);
+        }
+        await collect(row, []);
+        return JSON.stringify(items);
+      },
+    });
+  }
   const drawingMenu = useRef<(action: string) => void>(() => {});
   drawingMenu.current = action => {
-    if (action === "save" || action === "saveAs") void save(action === "saveAs");
+    if (action === "cloudSave" || action === "cloudOpen") setCloudMode(action === "cloudSave" ? "save" : "browse");
+    else if (action === "save" || action === "saveAs") void save(action === "saveAs");
     else if (action === "new" || action === "open") requestIntent(action);
     else if ((action === "new2d" || action === "new3d") && doc.dimension !== (action === "new2d" ? "2d" : "3d")) requestIntent(action);
     else if ((action === "svg" || action === "png" || action === "clipboard") && !busy && !curvePending && !intentRef.current) void exportDrawing(action);
@@ -618,15 +695,41 @@ export default function DrawingApp() {
     setIntent(null);
     intentRef.current = null;
     closeLock.current = false;
-    void invoke("drawing_finish_close", { exit: intent === "quit", approved: false });
+    if (isTauri()) void invoke("drawing_finish_close", { exit: intent === "quit", approved: false });
   }
   return (
     <div className="drawing-app">
+      <CloudDrawDirectory mode={cloudMode} base={cloudBase} close={() => setCloudMode(null)}
+        snapshot={cloudSnapshot} saved={savedToCloud} open={openCloud} share={shareCloud} />
+      <ShareDialog request={sharing} close={() => setSharing(null)} />
 
       <DrawingWorkbench
         key={doc.id}
         nativeModeMenu={nativeMenu}
         fileActions={<>
+        {!isTauri() && <>
+          <details className="view-options draw-file-menu">
+            <summary>文件</summary>
+            <div onClick={e => { if ((e.target as HTMLElement).closest("button")) e.currentTarget.closest("details")?.removeAttribute("open"); }}>
+              <button disabled={!ready || busy} onClick={() => requestIntent("new")}>新建绘图</button>
+              <button disabled={!ready || busy} onClick={() => requestIntent("open")}>打开绘图…</button>
+              <button disabled={!ready || busy} onClick={() => void save(true)}>下载绘图副本</button>
+            </div>
+          </details>
+          <button disabled={!ready || busy} onClick={() => void save()}>保存到本地</button>
+        </>}
+        {isTauri() && <>
+          <button disabled={!ready || busy} onClick={() => void save()}>保存到本地</button>
+          <button disabled={!ready || busy} onClick={() => setCloudMode("save")}>保存到云端</button>
+          <button disabled={!ready || busy} onClick={() => setSharing({
+            title: doc.title, content: async () => {
+              const data = await cloudSnapshot();
+              return JSON.stringify([{ path: [shareFilename(data.title)], content: data.content, thumbnail: data.thumbnail }]);
+            },
+          })}>分享</button>
+          <ShareInbox destinations={["下载到本地", "保存到云端"]} receive={async (note, content, destination) =>
+            invoke<boolean>("cloud_draw_receive", { id: note.id, content, local: destination === 0 })} />
+        </>}
         <button aria-pressed={capturing} disabled={!ready || busy || curvePending}
           onClick={() => capturing ? closeCapture() : setCapture({ doc, size })}>
           <Crop size={14} /> 截取图片

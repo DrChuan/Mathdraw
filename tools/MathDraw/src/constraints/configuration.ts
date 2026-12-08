@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { downloadBrowserJson, openBrowserFile } from "../browserFiles";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ConstraintCurve,ConstraintMode,PlanarContext } from "./types";
 import { pointNames,validateCurves } from "./input";
 import { validateDrawing } from '../geometry';
@@ -33,7 +34,11 @@ export function decodeConfiguration(content:string):ConstraintConfiguration {
   if(c.planar){validateDrawing(c.planar.document);if(!Array.isArray(c.planar.unknowns)||!Array.isArray(c.planar.equations))throw new Error('二维条件配置无效');validatePlanarInputs(c.planar);}
   return c;
 }
-export const configurationFiles={
+export const configurationFiles=isTauri()?{
   open:()=>invoke<{path:string;content:string}|null>("drawing_conditions_open"),
   save:(configuration:ConstraintConfiguration)=>invoke<string|null>("drawing_conditions_save",{content:JSON.stringify(configuration,null,2)}),
+} : {
+  open: () => openBrowserFile(".mathdraw-conditions.json"),
+  save: async (configuration: ConstraintConfiguration) =>
+    downloadBrowserJson(JSON.stringify(configuration, null, 2), "条件作图.mathdraw-conditions.json"),
 };

@@ -40,6 +40,7 @@ export function ToolWindow({ title, onClose, children, layout = "form", focusReq
   currentTitle.current = title;
 
   useLayoutEffect(() => {
+    if (document.documentElement.classList.contains("mathdraw-web")) return;
     const id = crypto.randomUUID().replaceAll("-", "");
     const { width, height } = windowSize(initialLayout.current);
     let child: Window | null;

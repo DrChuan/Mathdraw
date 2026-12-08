@@ -76,7 +76,7 @@ fn validate_drafts(
     }
     Ok(())
 }
-fn check_json(content: &str) -> Result<(), String> {
+pub(crate) fn check_json(content: &str) -> Result<(), String> {
     if content.len() as u64 > LIMIT {
         return Err("绘图文件不能超过 8 MB".into());
     }

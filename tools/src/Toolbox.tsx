@@ -7,6 +7,8 @@ import tide from "./assets/toolbox/founder-tide.svg";
 import clover from "./assets/toolbox/founder-clover.svg";
 import quoteList from "../../无厘头荒诞句子精选557条.txt?raw";
 import version from "../package.json";
+import { useCloudWindowTitle } from "./cloudAccount";
+import CloudSettings from "./CloudSettings";
 import ToolboxUpdate from "./ToolboxUpdate";
 import "./toolbox.css";
 
@@ -62,7 +64,7 @@ export default function Toolbox() {
     return () => { active = false; stops.forEach(stop => stop()); };
   }, []);
 
-  useEffect(() => { document.title = name; }, [name]);
+  useCloudWindowTitle(name);
 
   useEffect(() => {
     if (quotes.length < 2) return;
@@ -116,7 +118,7 @@ export default function Toolbox() {
     }
   }
   return <main className="toolbox">
-    <header><h1>{name}</h1><span>v{currentVersion}</span></header>
+    <header><h1>{name}</h1><CloudSettings /><span>v{currentVersion}</span></header>
     <div className="toolbox-grid">
       {tools.map(({ id, name, label, icon: Icon, color }) => (
         <button key={id} type="button" disabled={updating || opening !== undefined} onClick={() => void launch(id)}>

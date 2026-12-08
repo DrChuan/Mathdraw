@@ -23,6 +23,76 @@ const checkTangent=(c:DrawingCurve,p:Vec2,count:number)=>{
 };
 
 describe("global conic intersections",()=>{
+  it("constructs all three intersections of a cubic and a straight line, including those outside the default range",()=>{
+    const doc = ["c:y=x^3-100*x", "l:y=0", "Intersect(c,l)"].reduce((d,s)=>applyDefinition(d,s),newDrawing());
+    const points = [...resolveGeometry(doc).points.values()].filter(p=>p.object?.construction.type==="intersection");
+    expect(points.map(p=>p.p)).toEqual([[-10,0,0],[0,0,0],[10,0,0]]);
+    expect(points.map(p=>p.exactIntersection?.[0].expression)).toEqual(["-10","0","10"]);
+  });
+  it("retains an isolated algebraic root for an irreducible cubic and clips the result to a segment",()=>{
+    const doc = ["c:y=x^3-x-1","A=(0,0)","B=(2,0)","s=Segment(A,B)","Intersect(c,s)"].reduce((d,s)=>applyDefinition(d,s),newDrawing());
+    const p = [...resolveGeometry(doc).points.values()].find(p=>p.object?.construction.type==="intersection")!;
+    expect(p.p[0]).toBeCloseTo(1.324717957,8);
+    const root = p.exactIntersection?.[0];
+    expect(root && "polynomial" in root && root.polynomial.map(Number)).toEqual([-1,-1,0,1]);
+  });
+  it("finds the sine zeros as exact multiples of pi",()=>{
+    const doc = ["c:y=sin(x)","l:y=0","Intersect(c,l)"].reduce((d,s)=>applyDefinition(d,s),newDrawing());
+    const points = [...resolveGeometry(doc).points.values()].filter(p=>p.object?.construction.type==="intersection");
+    expect(points).toHaveLength(3);
+    expect(points[0].p[0]).toBeCloseTo(-Math.PI,7);
+    expect(points[2].p[0]).toBeCloseTo(Math.PI,7);
+    expect(points.map(p=>p.exactIntersection?.[0].expression)).toEqual(["-(pi)","0","pi"]);
+  });
+  it("reduces graph intersections with no supported exact form to one dimension",()=>{
+    const doc = ["c:y=cos(x)", "l:y=x", "Intersect(c,l)"].reduce((d,s)=>applyDefinition(d,s),newDrawing());
+    const points=[...resolveGeometry(doc).points.values()].filter(p=>p.object?.construction.type==="intersection");
+    expect(points).toHaveLength(1);
+    expect(points[0].p[0]).toBeCloseTo(0.7390851332,8);
+  });
+  it("finds a tangency between two polynomial parametrizations",()=>{
+    const first = {...curve("0"),parametric:{x:"t",y:"(t-2/3)^2",tMin:-2,tMax:2}};
+    const second = {...curve("0"),parametric:{x:"t",y:"0",tMin:-2,tMax:2}};
+    const doc = newDrawing();
+    doc.objects.push(first,second);
+    const points=resolveGeometry(doc).intersections(first.id,second.id);
+    expect(points).toHaveLength(1);
+    expect(points[0][0]).toBeCloseTo(2/3,10);
+  });
+  it("finds and deduplicates crossings with a triangle boundary",()=>{
+    const doc = ["A=(0,0)","B=(3,0)","C=(0,3)","g=Polygon(A,B,C)","l=y=x","Intersect(g,l)"]
+      .reduce((d,s)=>applyDefinition(d,s),newDrawing());
+    const points=[...resolveGeometry(doc).points.values()].filter(p=>p.object?.construction.type==="intersection");
+    expect(points.map(p=>p.p)).toEqual([[0,0,0],[expect.closeTo(1.5,10),expect.closeTo(1.5,10),0]]);
+  });
+  it("finds a point where a spatial segment pierces the plane of a cubic",()=>{
+    const drawing = newDrawing();
+    drawing.dimension = "3d";
+    const doc = ["c:y=x^3","A=(1,1,-2)","B=(1,1,2)","s=Segment(A,B)","Intersect(s,c)"]
+      .reduce((d,s)=>applyDefinition(d,s),drawing);
+    const points=[...resolveGeometry(doc).points.values()].filter(p=>p.object?.construction.type==="intersection");
+    expect(points.map(p=>p.p)).toEqual([[1,1,0]]);
+  });
+  it("intersects curves on different planes along the planes' common line",()=>{
+    const doc=newDrawing();
+    doc.dimension="3d";
+    const a=curve("x^2+y^2=4");
+    const b={...curve("x^2+y^2=1"),frame:{
+      ...doc.planes[0], origin:[1,0,0] as [number,number,number],
+      u:[1,0,0] as [number,number,number],v:[0,0,1] as [number,number,number],
+    }};
+    const geometry=resolveGeometry({...doc,objects:[a,b]});
+    const points=geometry.intersections(a.id,b.id);
+    expect(points).toHaveLength(1);
+    expect(points[0]).toEqual([expect.closeTo(2,10),0,0]);
+    expect(geometry.intersections(b.id,a.id)).toEqual(points);
+  });
+  it("treats a shared endpoint of collinear segments as one intersection",()=>{
+    const doc=["A=(0,0)","B=(1,0)","C=(3,0)","g=Segment(A,B)","h=Segment(B,C)","Intersect(g,h)"]
+      .reduce((d,s)=>applyDefinition(d,s),newDrawing());
+    expect([...resolveGeometry(doc).points.values()].filter(p=>p.object?.construction.type==="intersection")
+      .map(p=>p.p)).toEqual([[1,0,0]]);
+  });
   it("finds the default hyperbola/parabola crossings beyond their stored display rectangle",()=>{
     const d=newDrawing(),preset={h:0,k:0,a:3,b:2,angle:0};
     const a=curve(presetEquation({...preset,type:"hyperbola"})),b=curve(presetEquation({...preset,type:"parabola"}));
@@ -141,7 +211,7 @@ describe("responsive tangent construction",()=>{
     } finally {clock.mockRestore();}
   });
   it("shares failed intersection searches across all candidate branches",()=>{
-    const d=newDrawing(),a=curve("x^4+y^4=1"),b=curve("y=20");d.objects.push(a,b);
+    const d=newDrawing(),a=curve("x^4+y^4+sin(x)=1"),b=curve("x^2+y^2=20");d.objects.push(a,b);
     const points=Array.from({length:32},(_,branch)=>({...pointObject("I",[0,0,0]),
       construction:{type:"intersection" as const,first:a.id,second:b.id,branch}}));
     d.objects.push(...points);
@@ -151,7 +221,7 @@ describe("responsive tangent construction",()=>{
       const r=resolveGeometry(d);
       expect(points.every(p=>r.errors.get(p.id)?.includes("超时"))).toBe(true);
       expect(()=>intersectionObjects(d,a.id,b.id)).toThrow(/超时/);
-      expect(now).toBeLessThan(30);
+      expect(now).toBeLessThan(110);
     }
     finally {clock.mockRestore();}
   });

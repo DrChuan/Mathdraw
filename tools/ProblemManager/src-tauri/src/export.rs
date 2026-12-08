@@ -34,6 +34,9 @@ pub struct ExportSpec {
     gaps: HashMap<String, f64>,
     widths: HashMap<String, BTreeMap<String, Option<u32>>>,
     math: HashMap<String, String>,
+    paper_annotations: Option<HashMap<String, String>>,
+    #[serde(default)]
+    option_rows: HashMap<String, usize>,
 }
 
 #[derive(Serialize)]
@@ -94,7 +97,7 @@ impl Assets<'_> {
 
     fn image(&mut self, path: &str, caption: &str, percent: Option<u32>) -> Result<String> {
         Ok(self.graphic(path, percent, false)?
-            .map(|graphic| format!(r"\par\begin{{center}}{graphic}\par {caption}\end{{center}}"))
+            .map(|graphic| format!(r"\par\begingroup\centering {graphic}\par {caption}\par\endgroup"))
             .unwrap_or_default())
     }
 }
@@ -151,7 +154,7 @@ fn escape(text: &str) -> String {
 }
 
 fn inline(text: &str, breaks: bool, spec: &ExportSpec) -> String {
-    static NEWLINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n[ \t]*\n+|\n").unwrap());
+    static NEWLINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n(?:[ \t]*\n)*").unwrap());
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut output = String::new();
     for (math, part) in math_segments(text.trim_matches('\n')) {
@@ -161,9 +164,6 @@ fn inline(text: &str, breaks: bool, spec: &ExportSpec) -> String {
                 continue;
             }
             output.push('$');
-            if expression.contains(r"\dfrac") {
-                output.push_str(r"\rule[-1.0em]{0pt}{3.2em}");
-            }
             output.push_str(expression);
             output.push('$');
         } else {
@@ -173,12 +173,12 @@ fn inline(text: &str, breaks: bool, spec: &ExportSpec) -> String {
                 .collect::<Vec<_>>()
                 .join(r"\underline{\hspace{4em}}");
             let fragment = NEWLINES.replace_all(&text, |c: &regex::Captures<'_>| {
-                if c[0].len() > 1 {
-                    r"\par "
-                } else if breaks {
-                    r"\\ "
-                } else {
+                if !breaks {
                     " "
+                } else if c[0].len() > 1 {
+                    r"\par "
+                } else {
+                    r"\\ "
                 }
             });
             output.push_str(&fragment);
@@ -207,76 +207,58 @@ fn choice(
     assets: &mut Assets<'_>,
     used: &mut HashSet<String>,
 ) -> Result<String> {
-    static COMMAND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\[A-Za-z]+").unwrap());
-    let choices = question
-        .options
-        .iter()
-        .zip('A'..='F')
-        .filter(|(option, _)| !option.trim().is_empty())
-        .map(|(option, label)| {
-            (
-                option.split_whitespace().collect::<Vec<_>>().join(" "),
-                label,
-            )
-        })
-        .collect::<Vec<_>>();
-    if choices.is_empty() {
+    let mut values = Vec::new();
+    let mut has_images = false;
+    for (text, label) in question.options.iter().zip('A'..='F') {
+        if text.trim().is_empty() {
+            continue;
+        }
+        let mut value = String::new();
+        let mut offset = 0;
+        for code in IMAGE_CODE.captures_iter(text) {
+            let Some(path) = question.image_paths.iter().find(|p| matches(code_key(&code), p)) else { continue };
+            let whole = code.get(0).unwrap();
+            value.push_str(&inline(&text[offset..whole.start()], false, spec));
+            if let Some(graphic) = assets.graphic(path, image_width(question, spec, path, Some(&code)), true)? {
+                value.push_str(&graphic);
+                has_images = true;
+            }
+            used.insert(path.clone());
+            offset = whole.end();
+        }
+        value.push_str(&inline(&text[offset..], false, spec));
+        values.push((label, value));
+    }
+    let count = values.len();
+    if count == 0 {
         return Ok(String::new());
     }
-    let widths = choices
-        .iter()
-        .map(|(text, _)| {
-            COMMAND
-                .replace_all(text, "x")
-                .chars()
-                .filter(|ch| !['{', '}', '$'].contains(ch))
-                .map(|ch| if ch.is_ascii() { 0.55 } else { 1.0 })
-                .sum::<f64>()
-        })
-        .collect::<Vec<_>>();
-    let row_size = if choices.iter().any(|(text, _)| IMAGE_CODE.is_match(text)) {
-        2
-    } else if widths.len() <= 4
-        && widths.iter().all(|w| *w <= 4.8)
-        && widths.iter().sum::<f64>() + (widths.len() - 1) as f64 * 3.2 <= 22.0
-    {
-        widths.len()
-    } else if widths
-        .chunks(2)
-        .all(|row| row.iter().sum::<f64>() + (row.len() - 1) as f64 * 3.2 <= 17.0)
-    {
-        2
-    } else {
-        1
-    };
-    let mut blocks = Vec::new();
-    for row in choices.chunks(row_size) {
-        let mut cells = Vec::new();
-        for (text, label) in row {
-            let mut value = String::new();
-            let mut offset = 0;
-            for code in IMAGE_CODE.captures_iter(text) {
-                let Some(path) = question.image_paths.iter().find(|p| matches(code_key(&code), p)) else { continue };
-                let whole = code.get(0).unwrap();
-                value.push_str(&inline(&text[offset..whole.start()], false, spec));
-                if let Some(graphic) = assets.graphic(path, image_width(question, spec, path, Some(&code)), true)? {
-                    value.push_str(&graphic);
-                }
-                used.insert(path.clone());
-                offset = whole.end();
-            }
-            value.push_str(&inline(&text[offset..], false, spec));
-            cells.push(format!("\\PMOptionCell{{{label}}}{{{value}}}"));
-        }
-        if row.len() == 1 {
-            blocks.push(format!("\\PMOptionBlock{{{}}}", cells[0]));
-        } else {
-            let width = match row.len() { 4 => "0.235", 3 => "0.30", _ => "0.47" };
-            let columns = vec![format!(r">{{\RaggedRight\arraybackslash}}p{{{width}\linewidth}}"); row.len()].join(r"@{\extracolsep{\fill}}");
-            blocks.push(format!("\\PMOptionBlock{{\\begin{{tabular*}}{{\\linewidth}}{{@{{}}{columns}@{{}}}}\n{} \\\\\n\\end{{tabular*}}}}", cells.join(" & ")));
-        }
+    if let Some(&rows) = spec.option_rows.get(&question.id).filter(|&&rows| (1..=count).contains(&rows)) {
+        return Ok(option_table(&values, rows));
     }
-    Ok(blocks.join("\n"))
+    if count == 1 || has_images {
+        return Ok(option_table(&values, count.div_ceil(2)));
+    }
+    let measure = values.iter().map(|(_, value)| format!(r"\PMMeasureOption{{{value}}}")).collect::<String>();
+    Ok(format!(
+        "\\PMChooseOptions{{{count}}}{{{}}}{{{measure}}}{{%\n{}\n}}{{%\n{}\n}}{{%\n{}\n}}",
+        count.div_ceil(2), option_table(&values, 1), option_table(&values, 2), option_table(&values, count)
+    ))
+}
+
+fn option_table(values: &[(char, String)], rows: usize) -> String {
+    let columns = values.len().div_ceil(rows);
+    let mut offset = 0;
+    let lines = (0..rows).map(|row| {
+        let size = values.len() / rows + usize::from(row < values.len() % rows);
+        let cells = values[offset..offset + size].iter()
+            .map(|(label, value)| format!(r"\PMOptionCell{{{label}}}{{{value}}}"))
+            .collect::<Vec<_>>()
+            .join(" & ");
+        offset += size;
+        cells
+    }).collect::<Vec<_>>().join(" \\\\\n");
+    format!("\\PMOptionTable{{{columns}}}{{%\n{lines}\n}}")
 }
 
 fn question_source(
@@ -286,41 +268,64 @@ fn question_source(
     assets: &mut Assets<'_>,
 ) -> Result<String> {
     let mut output = Vec::new();
-    let lines = (q.stem.chars().count() / 55 + q.stem.matches('\n').count() + 3).clamp(4, 12);
-    let extra = if q.image_paths.is_empty() {
-        ""
-    } else {
-        r"+0.30\textheight+3\baselineskip"
-    };
-    let prefix = if q.question_type == "多选题" {
+    let long_answer = q.question_type == "解答题";
+    let lines = (q.stem.chars().count() / 55 + 2).clamp(3, 5);
+    let kind_prefix = if q.question_type == "多选题" {
         "（多选）"
     } else {
         ""
     };
+    let annotation = spec.paper_annotations.as_ref().and_then(|items| items.get(&q.id));
+    let prefix = format!("{}{kind_prefix}", annotation.map(|text| escape(text)).unwrap_or_default());
     output.push(format!(
-        r"\Needspace{{\dimexpr {lines}\baselineskip{extra}\relax}}"
+        r"\Needspace{{\dimexpr {lines}\baselineskip\relax}}"
     ));
     let mut used = HashSet::new();
     let mut offset = 0;
     let mut first = true;
+    static SUBQUESTION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^[ \t\x{3000}]*(?:[（(](?:[0-9０-９]+|[ivxlIVXL]+|[一二三四五六七八九十]+)[）)]|[①②③④⑤⑥⑦⑧⑨⑩])").unwrap()
+    });
     let mut emit_stem = |output: &mut Vec<String>, text: &str| {
-        let text = inline(text, true, spec);
-        if first {
-            output.push(format!(r"\PMQuestionLine{{{index}}}{{{prefix}}}{{{text}}}"));
-            first = false;
-        } else if !text.is_empty() {
-            output.push(format!(r"\par\noindent {text}\par"));
+        let markers = if long_answer {
+            SUBQUESTION.find_iter(text).map(|label| label.start()).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let sections = std::iter::once(0)
+            .chain(markers.iter().copied())
+            .zip(markers.iter().copied().chain([text.len()]));
+        for (part, (start, end)) in sections.enumerate() {
+            let content = inline(&text[start..end], false, spec);
+            if content.is_empty() && (!first || !markers.is_empty()) {
+                continue;
+            }
+            if first {
+                let command = if long_answer { "PMAnswerQuestion" } else { "PMQuestionLine" };
+                let first_text = if prefix.is_empty() { &content } else { &prefix };
+                let spacing = if first_text.starts_with(['（', '(']) { "[0]" } else { "" };
+                output.push(format!(r"\{command}{spacing}{{{index}}}{{{prefix}}}{{{content}}}"));
+                first = false;
+            } else {
+                let command = match (long_answer, part > 0) {
+                    (true, true) => "PMSubquestion",
+                    (true, false) => "PMAnswerContinuation",
+                    (false, _) => "PMQuestionContinuation",
+                };
+                output.push(format!(r"\{command}{{{content}}}"));
+            }
         }
     };
-    for code in IMAGE_CODE.captures_iter(&q.stem) {
+    let stem = q.stem.replace("\r\n", "\n").replace('\r', "\n");
+    for code in IMAGE_CODE.captures_iter(&stem) {
         let Some(path) = q.image_paths.iter().find(|p| matches(code_key(&code), p)) else { continue };
         let whole = code.get(0).unwrap();
-        emit_stem(&mut output, &q.stem[offset..whole.start()]);
+        emit_stem(&mut output, &stem[offset..whole.start()]);
         output.push(assets.image(path, "", image_width(q, spec, path, Some(&code)))?);
         offset = whole.end();
         used.insert(path.clone());
     }
-    emit_stem(&mut output, &q.stem[offset..]);
+    emit_stem(&mut output, &stem[offset..]);
     let options = if matches!(q.question_type.as_str(), "单选题" | "多选题") {
         choice(q, spec, assets, &mut used)?
     } else {
@@ -601,24 +606,36 @@ fn compile(root: &Path, questions: &[Question], spec: &ExportSpec) -> Result<(Co
 pub async fn render_export(app: AppHandle, spec: ExportSpec) -> Result<Preview> {
     tauri::async_runtime::spawn_blocking(move || {
         let store = app.state::<Store>();
-        let _lock = store.lock()?;
-        let library = store.snapshot()?.library;
-        let questions = spec
-            .question_ids
-            .iter()
-            .map(|id| {
-                library
-                    .questions
-                    .iter()
-                    .find(|q| &q.id == id)
-                    .cloned()
-                    .ok_or("预览中的题目已不存在")
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let paper_export = spec.paper_annotations.is_some();
+        let _lock = if paper_export {
+            store.lock_file(".papers.lock")?
+        } else {
+            store.lock()?
+        };
+        let (root, questions) = if paper_export {
+            let root = store.root.join("papers");
+            let questions = crate::papers::export_questions(&root, &spec.question_ids)?;
+            (root, questions)
+        } else {
+            let library = store.snapshot()?.library;
+            let questions = spec
+                .question_ids
+                .iter()
+                .map(|id| {
+                    library
+                        .questions
+                        .iter()
+                        .find(|q| &q.id == id)
+                        .cloned()
+                        .ok_or("预览中的题目已不存在")
+                })
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            (store.root.clone(), questions)
+        };
         if questions.is_empty() {
             return Err("试题篮为空".into());
         }
-        let (compiled, preview) = compile(&store.root, &questions, &spec)?;
+        let (compiled, preview) = compile(&root, &questions, &spec)?;
         *app.state::<ExportCache>().0.lock().map_err(error)? = Some(compiled);
         Ok(preview)
     })
@@ -664,6 +681,50 @@ pub async fn save_export(app: AppHandle, ticket: String, name: String) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adds_paper_metadata_after_the_export_number() {
+        let root = tempfile::tempdir().unwrap();
+        let mut assets = Assets { root: root.path(), work: root.path(), aliases: HashMap::new() };
+        let question = Question { id: "a".into(), stem: "题干".into(), ..Question::default() };
+        let mut spec: ExportSpec = serde_json::from_value(serde_json::json!({
+            "title":"组卷","include_analysis":false,"include_note":false,"leave_solution_space":false,
+            "question_ids":["a"],"gaps":{},"widths":{},"math":{}
+        })).unwrap();
+        assert!(question_source(&question, 1, &spec, &mut assets).unwrap()
+            .contains(r"\PMQuestionLine{1}{}{题干}"));
+        spec.paper_annotations = Some(HashMap::from([("a".into(), "（2026杭州一模·12题·4分33秒·2分）".into())]));
+        assert!(question_source(&question, 1, &spec, &mut assets).unwrap()
+            .contains(r"\PMQuestionLine[0]{1}{（2026杭州一模·12题·4分33秒·2分）}{题干}"));
+    }
+
+    #[test]
+    fn removes_source_line_breaks_and_preserves_subquestions() {
+        let root = tempfile::tempdir().unwrap();
+        let mut assets = Assets { root: root.path(), work: root.path(), aliases: HashMap::new() };
+        let question = Question {
+            question_type: "解答题".into(),
+            stem: "（13分）\n\n已知 $f(x)=x$。\n（1）求它的值域。\n继续说明。\n\n（2）证明。".into(),
+            ..Question::default()
+        };
+        let spec = serde_json::from_value(serde_json::json!({
+            "title":"组卷","include_analysis":false,"include_note":false,"leave_solution_space":false,
+            "question_ids":[],"gaps":{},"widths":{},"math":{}
+        })).unwrap();
+        let source = question_source(&question, 1, &spec, &mut assets).unwrap();
+        assert!(source.contains(r"\PMAnswerQuestion[0]{1}{}{（13分） 已知 $f(x)=x$。}"));
+        assert!(source.contains(r"\PMSubquestion{（1）求它的值域。 继续说明。}"));
+        assert!(source.contains(r"\PMSubquestion{（2）证明。}"));
+    }
+
+    #[test]
+    fn lays_out_exactly_the_requested_number_of_option_rows() {
+        let values = [('A', "甲".into()), ('B', "乙".into()), ('C', "丙".into()), ('D', "丁".into())];
+        let table = option_table(&values, 3);
+        assert!(table.starts_with(r"\PMOptionTable{2}"));
+        assert_eq!(table.matches(r"\\").count(), 2);
+        assert!(table.contains(r"\PMOptionCell{A}{甲} & \PMOptionCell{B}{乙}"));
+    }
 
     #[test]
     #[ignore = "requires local XeLaTeX"]

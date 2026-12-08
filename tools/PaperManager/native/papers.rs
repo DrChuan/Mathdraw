@@ -2,7 +2,7 @@ use crate::library::{atomic_write, default_knowledge_paths, error, image_data, l
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::Path,
 };
@@ -16,6 +16,10 @@ pub struct Paper {
     region: String,
     kind: String,
     source_file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    updated_at: Option<String>,
     rows: Vec<PaperRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     review: Option<PaperReview>,
@@ -38,6 +42,8 @@ impl Paper {
             year: 0,
             region: String::new(),
             source_file: String::new(),
+            created_at: None,
+            updated_at: None,
             rows: Vec::new(),
             review: None,
             review_history: Vec::new(),
@@ -52,7 +58,7 @@ pub struct PaperReview {
     completed_on: String,
     max_score: f64,
     ideal_score: Option<f64>,
-    questions: HashMap<u16, QuestionReview>,
+    questions: BTreeMap<u16, QuestionReview>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     training_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,6 +69,75 @@ pub struct PaperReview {
 struct QuestionTiming {
     number: u16,
     end_ms: u64,
+}
+
+const CLOUD_SEED_BASE: &str = ".cloud-seed-baseline";
+const TRAINING_DRAFT_FILE: &str = "paper-training-draft.json";
+const TRAINING_LIMIT_MS: u64 = 2 * 60 * 60 * 1000;
+
+#[derive(Deserialize, Serialize)]
+pub struct TrainingDraft {
+    id: String,
+    paper_id: String,
+    title: String,
+    elapsed_ms: u64,
+    timeline: Vec<QuestionTiming>,
+    finished: bool,
+}
+
+fn read_training_draft(root: &Path) -> Result<Option<TrainingDraft>> {
+    match fs::read(root.join(TRAINING_DRAFT_FILE)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(error),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(error(e)),
+    }
+}
+
+#[tauri::command]
+pub fn load_training_draft(store: State<'_, Store>) -> Result<Option<TrainingDraft>> {
+    let _lock = store.lock_file(".training.lock")?;
+    load_training_draft_at(&store.root)
+}
+
+fn load_training_draft_at(root: &Path) -> Result<Option<TrainingDraft>> {
+    let Some(draft) = read_training_draft(root)? else { return Ok(None); };
+    let papers = root.join("papers");
+    if papers.join("catalog.json").is_file() && read_catalog(&papers)?.iter().any(|paper| {
+        paper.review.iter().chain(&paper.review_history)
+            .any(|review| review.training_id.as_deref() == Some(draft.id.as_str()))
+    }) {
+        fs::remove_file(root.join(TRAINING_DRAFT_FILE)).map_err(error)?;
+        return Ok(None);
+    }
+    Ok(Some(draft))
+}
+
+#[tauri::command]
+pub fn save_training_draft(store: State<'_, Store>, id: String, draft: Option<TrainingDraft>) -> Result<()> {
+    let _lock = store.lock_file(".training.lock")?;
+    save_training_draft_at(&store.root, &id, draft)
+}
+
+fn save_training_draft_at(root: &Path, id: &str, draft: Option<TrainingDraft>) -> Result<()> {
+    let existing = read_training_draft(root)?;
+    let file = root.join(TRAINING_DRAFT_FILE);
+    let Some(draft) = draft else {
+        if existing.is_some_and(|previous| previous.id == id) {
+            fs::remove_file(file).map_err(error)?;
+        }
+        return Ok(());
+    };
+    if existing.is_some_and(|previous| previous.id != id) {
+        return Err("已有另一份训练草稿，请重新打开试卷库后恢复。".into());
+    }
+    if draft.id != id || id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit())
+        || draft.title.trim().is_empty() || draft.elapsed_ms > TRAINING_LIMIT_MS
+        || draft.timeline.iter().any(|segment| segment.number == 0 || segment.end_ms == 0 || segment.end_ms > draft.elapsed_ms)
+        || draft.timeline.windows(2).any(|pair| pair[0].end_ms >= pair[1].end_ms)
+    {
+        return Err("训练进度格式无效。".into());
+    }
+    atomic_write(&file, &serde_json::to_vec(&draft).map_err(error)?)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -101,6 +176,19 @@ fn read_catalog(root: &Path) -> Result<Vec<Paper>> {
         row.question.knowledge_tags.retain(|tag| default_knowledge_paths().contains(tag));
     }
     Ok(papers)
+}
+
+pub(crate) fn export_questions(root: &Path, ids: &[String]) -> Result<Vec<Question>> {
+    let questions: HashMap<_, _> = read_catalog(root)?
+        .into_iter()
+        .filter(|paper| paper.active() && paper.kind != "training")
+        .flat_map(|paper| paper.rows)
+        .filter(|row| !row.question.stem.trim().is_empty())
+        .map(|row| (row.question.id.clone(), row.question))
+        .collect();
+    ids.iter()
+        .map(|id| questions.get(id).cloned().ok_or_else(|| "组卷中的题目已不可用，请重新选择".into()))
+        .collect()
 }
 
 #[tauri::command]
@@ -142,6 +230,12 @@ fn load_papers_at(root: &Path, seed: &Path) -> Result<Vec<Paper>> {
         } else {
             Err("当前安装没有找到套卷资料。请从项目目录启动题库。".into())
         };
+    }
+    if let Ok(baseline) = fs::read_to_string(root.join(CLOUD_SEED_BASE)) {
+        let current = fs::read(seed.join("catalog.json")).map_err(error)?;
+        if crate::cloud::hash(&current) == baseline {
+            return Ok(papers);
+        }
     }
     let mut by_id: HashMap<_, _> = papers
         .iter_mut()
@@ -371,6 +465,8 @@ fn save_review_at(
                 region: String::new(),
                 kind: "training".into(),
                 source_file: String::new(),
+                created_at: None,
+                updated_at: None,
                 rows: (1..=19)
                     .map(|number| {
                         let mut question = Question::default();
@@ -499,6 +595,12 @@ pub fn save_paper_question(
     }
     let mut staged = Vec::new();
     for path in question.images().collect::<HashSet<_>>() {
+        if crate::cloud_library::image_name(path).is_some() {
+            if local_image(&root, path).is_none() {
+                return Err("找不到已同步的套卷配图".into());
+            }
+            continue;
+        }
         if !valid_image_path(path) {
             return Err("套卷配图路径无效".into());
         }
@@ -554,10 +656,14 @@ fn valid_image_path(path: &str) -> bool {
 
 #[tauri::command]
 pub async fn read_paper_image(store: State<'_, Store>, path: String) -> Result<String> {
-    if !valid_image_path(&path) {
+    read_paper_image_at(&store.root.join("papers"), &path)
+}
+
+fn read_paper_image_at(root: &Path, path: &str) -> Result<String> {
+    if !valid_image_path(path) && crate::cloud_library::image_name(path).is_none() {
         return Err("套卷配图路径无效".into());
     }
-    image_data(&local_image(&store.root.join("papers"), &path).ok_or("找不到套卷配图")?)
+    image_data(&local_image(root, path).ok_or("找不到套卷配图")?)
 }
 
 fn timing_totals(timing: &[QuestionTiming], rows: &[PaperRow]) -> Result<HashMap<u16, u64>> {
@@ -587,6 +693,48 @@ fn checked_nontechnical_loss(item: &QuestionReview) -> Result<f64> {
 #[cfg(test)]
 mod review_tests {
     use super::*;
+
+    #[test]
+    fn paper_image_reader_loads_a_synced_image_and_rejects_unsafe_paths() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let bytes = b"test image";
+        let path = format!("images/cloud/{}.png", crate::cloud::hash(bytes));
+        fs::create_dir_all(root.join("images/cloud")).unwrap();
+        fs::write(root.join(&path), bytes).unwrap();
+        assert_eq!(read_paper_image_at(root, &path).unwrap(),
+            format!("data:image/png;base64,{}", STANDARD.encode(bytes)));
+        assert!(read_paper_image_at(root, &format!("images/cloud/../{path}")).is_err());
+    }
+
+    #[test]
+    fn training_draft_round_trip_and_completed_review_cleanup() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        let id = "0123456789abcdef0123456789abcdef";
+        let draft = TrainingDraft {
+            id: id.into(),
+            paper_id: String::new(),
+            title: "临时试卷".into(),
+            elapsed_ms: 42_000,
+            timeline: vec![QuestionTiming { number: 1, end_ms: 38_000 }],
+            finished: false,
+        };
+        save_training_draft_at(root, id, Some(draft)).unwrap();
+        save_training_draft_at(root, "other", None).unwrap();
+        let restored = load_training_draft_at(root).unwrap().unwrap();
+        assert_eq!(restored.id, id);
+        assert_eq!(restored.elapsed_ms, 42_000);
+        assert_eq!(restored.timeline[0].end_ms, 38_000);
+
+        let review = serde_json::from_value(serde_json::json!({
+            "done": true, "completed_on": "2026-12-06", "max_score": 150,
+            "ideal_score": 150, "questions": {}, "training_id": id,
+        })).unwrap();
+        save_review_at(&root.join("papers"), format!("training-{id}"), review, Some("临时试卷".into())).unwrap();
+        assert!(load_training_draft_at(root).unwrap().is_none());
+        assert!(!root.join(TRAINING_DRAFT_FILE).exists());
+    }
 
     #[test]
     fn trash_restore_and_permanent_deletion_survive_reloading_the_seed() {
@@ -669,7 +817,7 @@ mod review_tests {
             completed_on: "2026-11-30".into(),
             max_score: 150.0,
             ideal_score: None,
-            questions: HashMap::new(),
+            questions: BTreeMap::new(),
             training_id: Some(id.clone()),
             timing: None,
         };
@@ -727,4 +875,65 @@ mod review_tests {
         assert_eq!(item.elapsed_ms, None);
         assert!(!item.bad_question);
     }
+}
+
+
+pub fn pack_cloud_catalog(store: &Store) -> Result<Vec<u8>> {
+    let root = store.root.join("papers");
+    let seed = store.source.join("papers");
+    let papers = if root.join("catalog.json").is_file() || seed.join("catalog.json").is_file() {
+        load_papers_at(&root, &seed)?
+    } else {
+        Vec::new()
+    };
+    crate::cloud_library::pack(&root, papers, |papers| {
+        papers.iter_mut().flat_map(|paper| paper.rows.iter_mut().map(|row| &mut row.question)).collect()
+    })
+}
+
+pub fn apply_cloud_catalog(store: &Store, bytes: &[u8]) -> Result<Vec<u8>> {
+    let root = store.root.join("papers");
+    let papers: Vec<Paper> = crate::cloud_library::unpack(&root, bytes, |papers: &Vec<Paper>| {
+        papers.iter().flat_map(|paper| paper.rows.iter().map(|row| &row.question)).collect()
+    })?;
+    atomic_write(&root.join("catalog.json"), &serde_json::to_vec_pretty(&papers).map_err(error)?)?;
+    let seed = store.source.join("papers/catalog.json");
+    if let Ok(source) = fs::read(seed) {
+        atomic_write(&root.join(CLOUD_SEED_BASE), crate::cloud::hash(&source).as_bytes())?;
+    }
+    pack_cloud_catalog(store)
+}
+
+
+pub fn share_payload(store: &Store, id: &str) -> Result<String> {
+    let _lock = store.lock_file(".papers.lock")?;
+    let root = store.root.join("papers");
+    let papers = load_papers_at(&root, &store.source.join("papers"))?;
+    let mut paper = papers.into_iter().find(|paper| paper.id == id && paper.active()).ok_or("找不到可分享的套卷")?;
+    paper.review = None;
+    paper.review_history.clear();
+    let bytes = crate::cloud_library::pack(&root, paper, |paper| paper.rows.iter_mut().map(|row| &mut row.question).collect())?;
+    String::from_utf8(bytes).map_err(error)
+}
+
+pub fn receive_share(store: &Store, id: &str, bytes: &[u8]) -> Result<()> {
+    let _lock = store.lock_file(".papers.lock")?;
+    let root = store.root.join("papers");
+    let seed = store.source.join("papers");
+    let mut catalog = if root.join("catalog.json").is_file() || seed.join("catalog.json").is_file() {
+        load_papers_at(&root, &seed)?
+    } else { Vec::new() };
+    let key = format!("shared-{id}");
+    if catalog.iter().any(|paper| paper.id == key) { return Ok(()); }
+    let mut paper: Paper = crate::cloud_library::unpack(&root, bytes, |paper: &Paper| paper.rows.iter().map(|row| &row.question).collect())?;
+    if !paper.active() || !matches!(paper.kind.as_str(), "official" | "mock" | "training") { return Err("分享的套卷资料无效".into()); }
+    let date = chrono::Local::now().to_rfc3339();
+    paper.id = key;
+    paper.created_at = Some(date.clone());
+    paper.updated_at = Some(date.clone());
+    paper.review = None;
+    paper.review_history.clear();
+    for row in &mut paper.rows { crate::library_share::imported_question(&mut row.question, crate::library::id(), &date); }
+    catalog.push(paper);
+    atomic_write(&root.join("catalog.json"), &serde_json::to_vec_pretty(&catalog).map_err(error)?)
 }

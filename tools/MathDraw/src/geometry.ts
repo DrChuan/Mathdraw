@@ -9,8 +9,6 @@ import {
   polygonGeometry,
   coordinateOnCurve,
   curveFunction,
-  implicitIntersections,
-  roots,
 } from "./constructions";
 import {
   defaultStyle,
@@ -34,6 +32,7 @@ import { axisId, axisReference } from "./axes";
 import { pointAt, parameterCrossings, withinCurve, nearestParameter } from "./parametric";
 import { conicFoci, circleCenter, conicCoefficients } from "./conics";
 import { conicIntersections, type Quadratic } from "./quadratic";
+import { algebraicParameterCrossings, curveCrossings, parameterEquationCrossings, type CurveCrossing } from "./curveIntersections";
 import { constraintPoint, solutionMesh, validateSolutionSet, validPose,constraintHidden,constraintPointName } from "./constraints/document";
 import { roundGeometry,curveGeometry } from "./constraints/measures";
 import { shellTopology } from "./polyhedra";
@@ -371,6 +370,7 @@ export interface ResolvedPoint {
   p: Vec3;
   owner: string;
   object?: DrawingPoint;
+  exactIntersection?: CurveCrossing["exact"];
 }
 export interface GeometryEdge {
   id: string;
@@ -407,6 +407,7 @@ function computeGeometry(doc: DrawingDocument, includeIncidence = true) {
   const meshMap = new Map<string, Mesh>();
   const resolvingMeshes = new Set<string>();
   const intersectionCache = new Map<string, Vec3[]>();
+  const exactIntersections = new WeakMap<Vec3, NonNullable<CurveCrossing["exact"]>>();
   const intersectionErrors = new Map<string, Error>();
   const curves = new Map<string, DrawingCurve>();
   const tangents = new Map<string, ReturnType<typeof tangentCandidates>>();
@@ -730,7 +731,27 @@ function computeGeometry(doc: DrawingDocument, includeIncidence = true) {
       cached = intersectionCache.get(key);
     if (cached) return cached;
     if (first === second) throw new Error("不能选择同一个对象求交点");
+    const boundary = (id: string) => {
+      const obj = numeric.get(id);
+      if (obj?.kind !== "polygon" && obj?.kind !== "triangle") return undefined;
+      const count = obj.kind === "polygon" && obj.section ? getMesh(id).edges.length : obj.points.length;
+      return Array.from({length: count}, (_, i) => `${id}:e:${i}`);
+    };
+    const firstBoundary = boundary(first), secondBoundary = boundary(second);
+    if (firstBoundary || secondBoundary) {
+      const result: Vec3[] = [];
+      for (const a of firstBoundary ?? [first]) for (const b of secondBoundary ?? [second]) {
+        if (a === b) throw new Error("两个图形有重合的边，交点无法唯一确定");
+        for (const p of intersect(a, b)) if (!result.some(q => norm(sub(p, q)) < 1e-7)) result.push(p);
+      }
+      result.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+      intersectionCache.set(key, result);
+      return result;
+    }
     let a = reference(first), b = reference(second);
+    const acceptsLineParameter = (r: typeof a, t: number) =>
+      (r.obj.kind === "line" && !r.obj.ray) ||
+      (t >= -1e-7 && (r.obj.kind === "line" || t <= 1 + 1e-7));
     let result: Vec3[];
     if (a.a && a.b && b.a && b.b) {
       const u = sub(a.b, a.a),
@@ -738,15 +759,25 @@ function computeGeometry(doc: DrawingDocument, includeIncidence = true) {
         w = sub(b.a, a.a),
         n = cross(u, v),
         n2 = dot(n, n);
-      if (n2 < 1e-16) throw new Error("两条直线平行或重合，没有唯一交点");
+      if (dot(u,u) === 0 || dot(v,v) === 0) throw new Error("参考线退化");
+      if (n2 < 1e-16 * dot(u,u) * dot(v,v)) {
+        if (norm(cross(w,u)) > 1e-7 * norm(u)) return [];
+        const base = dot(w,u)/dot(u,u), direction = dot(v,u)/dot(u,u);
+        const bounds = (r: typeof a): [number, number] =>
+          r.obj.kind === "line" ? [r.obj.ray ? 0 : -Infinity, Infinity] : [0, 1];
+        const [al, ah] = bounds(a), mapped = bounds(b).map(t => base + t * direction);
+        const lo = Math.max(al, Math.min(...mapped)), hi = Math.min(ah, Math.max(...mapped));
+        if (hi < lo - 1e-7) return [];
+        if (hi > lo + 1e-7) throw new Error("两个图形重合，交点无法唯一确定");
+        return [add(a.a, mul(u, (lo + hi) / 2))];
+      }
       const t = dot(cross(w, v), n) / n2,
         q = dot(cross(w, u), n) / n2,
         pa = add(a.a, mul(u, t)),
         pb = add(b.a, mul(v, q));
       result =
         norm(sub(pa, pb)) > 1e-7 ||
-        ((a.obj.kind !== "line" || a.obj.ray) && (t < 0 || (a.obj.kind !== "line" && t > 1))) ||
-        ((b.obj.kind !== "line" || b.obj.ray) && (q < 0 || (b.obj.kind !== "line" && q > 1)))
+        !acceptsLineParameter(a, t) || !acceptsLineParameter(b, q)
           ? []
           : [pa];
     } else {
@@ -758,6 +789,68 @@ function computeGeometry(doc: DrawingDocument, includeIncidence = true) {
             : undefined;
       if (!curve) throw new Error("不支持的交点对象");
       const plane = curve.frame??doc.planes.find((p) => p.id === curve.planeId)!;
+      const frameOf = (c: DrawingCurve) => c.frame ?? doc.planes.find(p => p.id === c.planeId)!;
+      const normalOf = (frame: WorkPlane) => unit(cross(frame.u, frame.v));
+      const lineSource = ([x,y]: Vec2, [u,v]: Vec2) => Math.abs(u - x) >= Math.abs(v - y)
+        ? `y=(${y})+((${v})-(${y}))*(x-(${x}))/((${u})-(${x}))`
+        : `x=(${x})+((${u})-(${x}))*(y-(${y}))/((${v})-(${y}))`;
+      const contains = (c: DrawingCurve, p: Vec3) => {
+        const uv = toPlane(frameOf(c), p);
+        return withinCurve(c, uv) && (c.followView !== false ||
+          (uv[0] >= c.range[0]-1e-8 && uv[0] <= c.range[1]+1e-8 &&
+           uv[1] >= c.range[2]-1e-8 && uv[1] <= c.range[3]+1e-8));
+      };
+      if ([a.obj, b.obj].some(obj => obj.kind === "curve" && obj.locusInput))
+        throw new Error("数值轨迹未确定曲线方程，暂时无法构造交点");
+      if (a.obj.kind === "curve" && b.obj.kind === "curve") {
+        const first = a.obj, second = b.obj, firstPlane = frameOf(first), secondPlane = frameOf(second);
+        const n = normalOf(firstPlane), m = normalOf(secondPlane), direction = cross(n,m);
+        if (norm(direction) < 1e-7 && Math.abs(dot(sub(secondPlane.origin, firstPlane.origin), n)) > 1e-7)
+          return [];
+        if (norm(direction) >= 1e-7) {
+          const offset = dot(sub(secondPlane.origin, firstPlane.origin), m);
+          const p = add(firstPlane.origin, mul(cross(direction,n), offset / dot(direction,direction)));
+          const q = add(p,unit(direction));
+          const alongCommonLine = (c: DrawingCurve) => {
+            const frame = frameOf(c), uv = toPlane(frame,p), end = toPlane(frame,q);
+            const source = lineSource(uv,end);
+            const line = { ...c, equation: source, parametric: undefined };
+            try {
+              const conic = c.parametric ? null : conicCoefficients(c.equation);
+              const local = c.parametric ? parameterEquationCrossings(c,source)
+                : conic ? conicIntersections(conic, conicCoefficients(source)!)
+                : curveCrossings([source,c.equation],[curveFunction(line),curveFunction(c)],c.range,0).map(r=>r.point);
+              return local.map(point => fromPlane(frame,...point)).filter(point=>contains(c,point));
+            } catch (error) {
+              if ((error as Error).message.includes("重合")) return undefined;
+              throw error;
+            }
+          };
+          const left = alongCommonLine(first), right = alongCommonLine(second);
+          if (!left && !right) throw new Error("两个图形重合，交点无法唯一确定");
+          const intersections = (left ?? right!).filter(point => contains(first, point) && contains(second, point) &&
+            (!left || !right || right.some(other => norm(sub(point, other)) < 1e-6)));
+          intersections.sort((a,b)=>a[0]-b[0] || a[1]-b[1] || a[2]-b[2]);
+          intersectionCache.set(key, intersections);
+          return intersections;
+        }
+      }
+      const line = a.a ? a : b.a ? b : undefined;
+      if (line?.a && line.b) {
+        const normal = normalOf(plane);
+        const from = dot(sub(line.a, plane.origin), normal), to = dot(sub(line.b, plane.origin), normal);
+        if (Math.abs(from) > 1e-7 || Math.abs(to) > 1e-7) {
+          const t = from / (from - to);
+          if (!Number.isFinite(t) || !acceptsLineParameter(line, t)) return [];
+          const p = lerp(line.a, line.b, t), uv = toPlane(plane, p);
+          const onCurve = curve.parametric
+            ? norm(sub(fromPlane(plane, ...pointAt(curve, nearestParameter(curve, uv))), p)) < 1e-7
+            : Math.abs(curveFunction(curve)(...uv)) < 1e-7;
+          const result = onCurve && contains(curve,p) ? [p] : [];
+          intersectionCache.set(key, result);
+          return result;
+        }
+      }
       const align=(r:ReturnType<typeof reference>):ReturnType<typeof reference>=>{const c=r.obj;if(c.kind!=='curve')return r;return {obj:reframeCurve(c,c.frame??doc.planes.find(p=>p.id===c.planeId)!,plane)};};
       a=align(a);b=align(b);
       const fn = (r: ReturnType<typeof reference>) => {
@@ -787,13 +880,32 @@ function computeGeometry(doc: DrawingDocument, includeIncidence = true) {
         fn(r); // Validate coplanarity before using the local line.
         return [0,0,0,q[1]-p[1],p[0]-q[0],p[1]*q[0]-p[0]*q[1]];
       };
-      const qa=quadratic(a),qb=quadratic(b),otherFn=paramCurve && !(other.obj.kind==="curve" && other.obj.parametric) ? fn(other) : undefined;
+      const qa=quadratic(a),qb=quadratic(b);
+      const equationSource = (r: ReturnType<typeof reference>) => {
+        if (r.obj.kind === "curve") return r.obj.equation;
+        return lineSource(toPlane(plane, r.a!), toPlane(plane, r.b!));
+      };
+      const planarCrossings = () => {
+        const sources: [string, string] = [equationSource(a), equationSource(b)];
+        const explicit = (index: number) => equation(sources[index]).type !== "implicit";
+        const index = qa && qa.slice(0, 3).every(v => v === 0) && explicit(0) ? 0
+          : qb && qb.slice(0, 3).every(v => v === 0) && explicit(1) ? 1
+          : sources.findIndex((_, i) => explicit(i));
+        return curveCrossings(sources, [fn(a), fn(b)], curve.range, index);
+      };
       const localPoints=paramCurve?.parametric
-        ? other.obj.kind === "curve" && other.obj.parametric ? parameterCrossings(paramCurve,other.obj)
-          : roots(t=>{const p=pointAt(paramCurve,t);return otherFn!(...p);},paramCurve.parametric.tMin,paramCurve.parametric.tMax).map(t=>pointAt(paramCurve,t))
-        : qa && qb ? conicIntersections(qa,qb) : implicitIntersections(fn(a), fn(b), curve.range);
-      result = localPoints
-        .map((p) => fromPlane(plane, ...p))
+        ? other.obj.kind === "curve" && other.obj.parametric
+          ? algebraicParameterCrossings(paramCurve, other.obj) ?? parameterCrossings(paramCurve,other.obj)
+          : parameterEquationCrossings(paramCurve, equationSource(other))
+        : qa && qb ? conicIntersections(qa,qb) : [];
+      const crossings: CurveCrossing[] = paramCurve || qa && qb ? localPoints.map(point => ({ point })) : planarCrossings();
+      result = crossings
+        .map(crossing => {
+          const p = fromPlane(plane, ...crossing.point);
+          if (crossing.exact && plane.origin.every(v => v === 0) &&
+              plane.u[0] === 1 && plane.v[1] === 1) exactIntersections.set(p, crossing.exact);
+          return p;
+        })
         .filter((p) =>
           [a, b].every((r) => {
             if (!r.a || !r.b || (r.obj.kind === "line" && !r.obj.ray)) return true;
@@ -803,7 +915,7 @@ function computeGeometry(doc: DrawingDocument, includeIncidence = true) {
           }),
         );
     }
-    result=result.filter(p=>[reference(first),reference(second)].every(r=>{const c=r.obj;if(c.kind!=="curve")return true;const uv=toPlane(doc.planes.find(p=>p.id===c.planeId)!,p);return withinCurve(c,uv)&&(c.followView!==false||(uv[0]>=c.range[0]-1e-8&&uv[0]<=c.range[1]+1e-8&&uv[1]>=c.range[2]-1e-8&&uv[1]<=c.range[3]+1e-8));}));
+    result=result.filter(p=>[reference(first),reference(second)].every(r=>{const c=r.obj;if(c.kind!=="curve")return true;const uv=toPlane(c.frame??doc.planes.find(p=>p.id===c.planeId)!,p);return withinCurve(c,uv)&&(c.followView!==false||(uv[0]>=c.range[0]-1e-8&&uv[0]<=c.range[1]+1e-8&&uv[1]>=c.range[2]-1e-8&&uv[1]<=c.range[3]+1e-8));}));
     intersectionCache.set(key, result);
     return result;
   };
@@ -965,7 +1077,8 @@ function computeGeometry(doc: DrawingDocument, includeIncidence = true) {
         );
       if (p.some((v) => !Number.isFinite(v) || Math.abs(v) > 1e9))
         throw new Error("构造结果超出有效坐标范围");
-      const point = { id, name: object.name, p, owner: id, object };
+      const exactIntersection = c.type === "intersection" ? exactIntersections.get(p) : undefined;
+      const point = { id, name: object.name, p, owner: id, object, exactIntersection };
       points.set(id, point);
       return point;
     } finally {
@@ -1758,7 +1871,8 @@ export function validateDrawing(input: unknown): DrawingDocument {
       } else if (c.type === "onPath") {
         if (!lineRef(c.path)) throw new Error("路径对象不存在");
       } else if (c.type === "intersection") {
-        if (!lineRef(c.first) || !lineRef(c.second))
+        const intersectionRef = (id: string) => lineRef(id) || ["polygon", "triangle"].includes(objects.get(id)?.kind ?? "");
+        if (!intersectionRef(c.first) || !intersectionRef(c.second))
           throw new Error("交点引用的线或曲线不存在");
       } else if(c.type === "reflection") {
         if(!pointRef(c.point)||!lineRef(c.axis))throw new Error("对称点或对称轴无效");

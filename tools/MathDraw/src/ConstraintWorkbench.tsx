@@ -1,3 +1,4 @@
+import { isTauri } from "@tauri-apps/api/core";
 import { ConstraintPreviewMotion } from "./ConstraintPreviewMotion";
 import { ConstraintFreedom } from "./ConstraintFreedom";
 import { ToolWindow } from "../../src/ToolWindow";
@@ -41,7 +42,7 @@ export default function ConstraintWorkbench(props:WorkbenchProps){
   const openRecognition=(q?:RecognizedQuestion)=>{setRecord(q);setRecognizing(true);};
   const previewDoc=useRef(newDrawing());
   const renderPreview=(c:ConstraintConfiguration)=>{const p={docRef:previewDoc,change:()=>false,close:()=>{},highlight:()=>{},initial:c,embedded:true};const key=JSON.stringify([c.mode,c.points,c.segments,c.conditions,c.planar]);return c.mode==='spatial'?<SpatialConstraintWorkbench key={key} {...p}/>:<PlanarConstraintWorkbench key={key} {...p}/>;};
-  return <>{planar?<PlanarConstraintWorkbench key={sequence} {...props} initial={initial} openRecognition={openRecognition}/>:<SpatialConstraintWorkbench key={sequence} {...props} initial={initial} openRecognition={openRecognition}/>}
+  return <>{planar?<PlanarConstraintWorkbench key={sequence} {...props} initial={initial} openRecognition={isTauri() ? openRecognition : undefined}/>:<SpatialConstraintWorkbench key={sequence} {...props} initial={initial} openRecognition={isTauri() ? openRecognition : undefined}/>}
     {recognizing&&<ToolWindow layout="workspace" title="从题干截图导入" onClose={()=>setRecognizing(false)}><RecognitionDialog initial={record} close={()=>setRecognizing(false)} preview={renderPreview} accept={c=>{setImported(alignRecognitionOrigin(c,props.docRef.current));setSequence(v=>v+1);setRecognizing(false);}}/></ToolWindow>}</>;
 }
 function SpatialConstraintWorkbench({docRef,existing,change,close,highlight,initial,openRecognition,embedded}:WorkbenchProps) {

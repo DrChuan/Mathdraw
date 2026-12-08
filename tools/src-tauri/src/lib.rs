@@ -10,6 +10,9 @@ mod drawing;
 mod slides;
 mod recognition;
 mod file_io;
+mod cloud;
+mod cloud_documents;
+mod cloud_draw;
 use std::{path::PathBuf, sync::atomic::Ordering};
 use tauri::{Emitter, Manager};
 
@@ -60,6 +63,7 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
     }
     if app.config().identifier == toolbox::LAUNCHER_ID {
         return toolbox_menu::build(app, &[
+            &toolbox_menu::edit(app, &[])?,
             &toolbox_menu::group(app, "设置", &[
                 ("toolbox-rename", "修改工具箱名称…", None),
                 ("toolbox-quote-interval", "设置句子更换间隔…", None),
@@ -73,7 +77,9 @@ fn desktop_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
             &group(app, "文件", &[
                 ("drawing-new", "新建绘图", Some("CmdOrCtrl+N")),
                 ("drawing-open", "打开绘图…", Some("CmdOrCtrl+O")),
-                ("drawing-save", "保存绘图", Some("CmdOrCtrl+S")),
+                ("drawing-save", "保存到本地", Some("CmdOrCtrl+S")),
+                ("drawing-cloud-save", "保存到云端…", None),
+                ("drawing-cloud-open", "查看云端绘图…", None),
                 ("drawing-save-as", "另存为…", Some("CmdOrCtrl+Shift+S")),
                 ("drawing-svg", "导出 SVG 矢量图…", None),
                 ("drawing-png", "导出 PNG 图片…", None),
@@ -154,7 +160,7 @@ pub fn run() {
                 }
                 return;
             }
-            let action=match event.id().as_ref(){"drawing-new"=>Some("new"),"drawing-open"=>Some("open"),"drawing-save"=>Some("save"),"drawing-save-as"=>Some("saveAs"),
+            let action=match event.id().as_ref(){"drawing-new"=>Some("new"),"drawing-open"=>Some("open"),"drawing-save"=>Some("save"),"drawing-save-as"=>Some("saveAs"),"drawing-cloud-save"=>Some("cloudSave"),"drawing-cloud-open"=>Some("cloudOpen"),
                 "drawing-new2d"=>Some("new2d"),"drawing-new3d"=>Some("new3d"),
                 "drawing-copy-image"=>Some("clipboard"),"drawing-svg"=>Some("svg"),
                 "drawing-png"=>Some("png"),_=>None};
@@ -193,6 +199,22 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            cloud::cloud_settings,
+            cloud::cloud_configure,
+            cloud_draw::cloud_draw_tree,
+            cloud_draw::cloud_draw_change,
+            cloud_draw::cloud_draw_save,
+            cloud_draw::cloud_draw_receive,
+            cloud_documents::cloud_documents,
+            cloud_documents::cloud_open_document,
+            cloud_documents::cloud_save_document,
+            cloud::cloud_account,
+            cloud::cloud_share_register,
+            cloud::cloud_share_contacts,
+            cloud::cloud_share_send,
+            cloud::cloud_share_inbox,
+            cloud::cloud_share_read,
+            cloud::cloud_share_accept,
             tool_window::destroy_tool_window,
             tool_window::focus_tool_window,
             tool_window::resize_tool_window,

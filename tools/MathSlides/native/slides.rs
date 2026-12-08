@@ -7,7 +7,7 @@ use tauri_plugin_dialog::DialogExt;
 pub struct SlideFile {pub content:String,pub path:String}
 #[derive(Default)]
 pub struct SlidesState {allowed:Mutex<HashMap<PathBuf,String>>,pending:Mutex<Option<SlideFile>>,ready:Mutex<bool>,fonts:Mutex<Option<std::sync::Arc<resvg::usvg::fontdb::Database>>>,recovery_gate:Mutex<()>}
-fn validate(content:&str)->Result<(),String>{
+pub(crate) fn validate(content:&str)->Result<(),String>{
  if content.len()>100*1024*1024{return Err("课件超过 100MB".into());}
  let v:serde_json::Value=serde_json::from_str(content).map_err(file_io::err)?;
  if v["type"]!="tranmathslides"||v["version"]!=1||!v["slides"].is_array(){return Err("不是有效的 .tms 课件".into());}Ok(())

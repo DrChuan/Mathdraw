@@ -1,7 +1,10 @@
+import { ShareDialog, ShareInbox, type ShareRequest } from "../../src/CloudShare";
+import { useCloudWindowTitle } from "../../src/cloudAccount";
+import { CloudLibrary } from "../../src/CloudPanel";
 import { hasToolWindows, ToolWindow } from "../../src/ToolWindow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { invoke } from "@tauri-apps/api/core";
+import { libraryInvoke as invoke } from "../../src/libraryInvoke";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   analysisStatus, basketQuestions, bookQuestionTypes, currentBasket, descendants, errorText, filteredQuestions, inKnowledgeBranch, libraryKnowledgeTree, newFilters,
@@ -46,7 +49,11 @@ function Prompt({ request }: { request: AskState }) {
 
 function App() {
   const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [sharing, setSharing] = useState<ShareRequest | null>(null);
+  const shareLibrary = (kind: string, id: string, title: string, bookId?: string) =>
+    setSharing({ title, content: () => invoke<string>("cloud_library_share_payload", { kind, id, bookId }) });
   const showPapers = new URLSearchParams(location.search).has("papers");
+  useCloudWindowTitle(showPapers ? "PaperManager" : "ProblemManager");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [view, setView] = useState<"browse" | "overview">("browse");
   const [generalFilters, setGeneralFilters] = useState(newFilters);
@@ -429,6 +436,7 @@ function App() {
   };
 
   return <div className="app">
+    <ShareDialog request={sharing} close={() => setSharing(null)} />
     {showPapers ? <header className="topbar">
       <div className="app-brand"><span className="brand-mark"><Icon name="book" /></span><strong>套卷管理</strong></div>
     </header> : <header className="topbar">
@@ -445,6 +453,13 @@ function App() {
         <option value="manage">管理书籍题库…</option>
       </select>
       <span className="spacer" />
+      <CloudLibrary disabled={!lib || busy || !!draft || knowledgeManager} reloadLibrary={async () => setSnapshot(await invoke<Snapshot>("load_library"))} />
+      <ShareInbox receive={async (note, content) => {
+        if (draft || busy || knowledgeManager) throw Error("请先完成当前编辑");
+        setSnapshot(await invoke<Snapshot>("cloud_library_receive", { id: note.id, content, paper: false }));
+        window.dispatchEvent(new Event("mathtool-library-changed"));
+        return true;
+      }} />
       <button className="quiet" disabled={!lib || busy} onClick={() => setRecognition(true)}><Icon name="scan" /> 识别图片</button>
       <button className="primary" disabled={!lib || busy} onClick={() => newAction.current()}><Icon name="plus" /> 新建题目</button>
     </header>}
@@ -513,6 +528,7 @@ function App() {
               <button title={basket.name} aria-label={`管理试题篮 · ${basket.name} · ${basket.question_ids.length} 道题`} disabled={busy} onClick={() => setBaskets(true)}>
                 <Icon name="basket" /> <span className="basket-name">{basket.name}</span> <span className="count-badge">{basket.question_ids.length}</span>
               </button>
+              <button disabled={busy} onClick={() => shareLibrary("basket", basket.id, basket.name, book?.id)}>分享试题篮</button>
               {exportQuestions.length > 0 && <button disabled={busy} className="quiet" onClick={() => setExporting(true)}>
                 <Icon name="download" /> 导出
               </button>}
@@ -565,6 +581,7 @@ function App() {
                         const b = currentBasket(collection);
                         b.question_ids = toggleValue(b.question_ids, q.id);
                       })}><Icon name="basket" />{inBasket ? "已入篮" : "加入试题篮"}</button>
+                      <button className="quiet" disabled={busy} onClick={() => shareLibrary("question", q.id, q.source || "数学题目")}>分享</button>
                     <button className="quiet" disabled={busy} onClick={() => void navigate("browse", q, true)}><Icon name="edit" /> 编辑</button>
                     <button className="quiet icon-button danger" disabled={busy} title="删除题目" aria-label="删除题目" onClick={() => void removeQuestion(q.id)}>
                       <Icon name="trash" />

@@ -20,7 +20,7 @@ import {
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import Markdown from "../../src/Markdown";
 import { mathPreview } from "./mathPreview";
 import {
@@ -165,6 +165,20 @@ export default function DrawingWorkbench(props: Props) {
     svg,
     onError,
   } = props;
+  const webEditor = !props.embedded && document.documentElement.classList.contains("mathdraw-web");
+  const touchControls = webEditor && window.matchMedia("(pointer: coarse)").matches;
+  const touches = useRef(new Map<number, Vec2>());
+  const pinch = useRef<{ midpoint: Vec2; distance: number; view: DrawingDocument["view"] } | null>(null);
+  useEffect(() => {
+    const element = svg.current;
+    if (!webEditor || !element) return;
+    // Keep the canvas gesture when a mobile browser would scroll its parent.
+    const keepCanvasGesture = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    element.addEventListener("touchmove", keepCanvasGesture, { passive: false });
+    return () => element.removeEventListener("touchmove", keepCanvasGesture);
+  }, [webEditor, svg]);
   const docRef = useRef(doc);
   const usedColors = useDrawingColors(doc);
   docRef.current = doc;
@@ -780,7 +794,10 @@ export default function DrawingWorkbench(props: Props) {
           commitObjects([near], []);
           return;
         }
-        if (!hit || !["edge", "curve"].includes(hit.kind)) return;
+        if (!hit || !(
+          hit.kind === "edge" || hit.kind === "curve" || hit.kind === "face" &&
+          docRef.current.objects.some(o => o.id === hit.id && (o.kind === "polygon" || o.kind === "triangle"))
+        )) return;
         if (!s.references.length) setToolState({ ...s, references: [hit.id] });
         else if (s.references[0] !== hit.id)
           commitObjects(intersectionObjects(
@@ -959,14 +976,15 @@ export default function DrawingWorkbench(props: Props) {
     if(face?.body&&!e.altKey){select(face.body,e.shiftKey);return;}
     if (!hit) {
       if (!e.shiftKey) setSelection([]);
+      const pan = webEditor && e.pointerType === "touch";
       pointer.current = {
-        kind: "box",
+        kind: pan ? "pan" : "box",
         start: q,
         before: docRef.current,
         shift: e.shiftKey,
         moved: false,
       };
-      setBox({ start: q, end: q });
+      if (!pan) setBox({ start: q, end: q });
       svg.current?.setPointerCapture(e.pointerId);
       return;
     }
@@ -1073,7 +1091,7 @@ export default function DrawingWorkbench(props: Props) {
     } catch(error) { onError(msg(error)); }
   };
   const down = (e: ReactPointerEvent) => {
-    if(props.embedded)svg.current?.focus();
+    if(props.embedded)svg.current?.focus({ preventScroll: e.pointerType === "touch" });
     if (e.button !== 0 && e.button !== 1) return;
     e.preventDefault();
     window.getSelection()?.removeAllRanges();
@@ -1165,13 +1183,13 @@ export default function DrawingWorkbench(props: Props) {
     }
     if(s.tool==="axes"&&!(s.points.length===2&&!s.axisPlane)&&!e.altKey) {
       const snapped=framePointSnap(combined(s),curves,size,q,s.points,s.axisPlane);
-      if(snapped.existing){accept({kind:"point",id:snapped.existing,owner:snapped.existing,distance:0,position:snapped.position},q);svg.current?.focus();return;}
+      if(snapped.existing){accept({kind:"point",id:snapped.existing,owner:snapped.existing,distance:0,position:snapped.position},q);svg.current?.focus({ preventScroll: e.pointerType === "touch" });return;}
     }
     if ((["point","segment","line","vector","triangle","polygon","circle","circle3","circleRadius","plane3","length","angle","rightAngle","angleBisector","angleBisectorLine"].includes(s.tool) ||
       (((s.tool === "parallel" || s.tool === "perpendicular") && !s.points.length) || (s.tool === "tangent" && s.references.length > 0))) && !e.altKey) {
       const snapped=snapPoint(combined(s),curves,size,q);
       if (snapped.construction?.type === "intersection" || snapped.construction?.type === "curveCoordinate") {
-        accept(undefined,q,false); svg.current?.focus(); return;
+        accept(undefined,q,false); svg.current?.focus({ preventScroll: e.pointerType === "touch" }); return;
       }
     }
     // Normal picking prioritizes the nearest type. Alt exposes underlying types.
@@ -1182,7 +1200,7 @@ export default function DrawingWorkbench(props: Props) {
     if(s.tool==="select"&&!text&&!e.shiftKey&&overlap[0]?.kind==="point"&&overlap.length>1&&!e.altKey) {
       const movable=overlap.filter(draggablePoint),selected=movable.find(h=>selectionRef.current.includes(h.id)),preferred=movable.filter(h=>pointRole(h)==="当前动点"),dynamic=movable.filter(h=>pointRole(h)==="动点");
       const hit=selected??(preferred.length===1?preferred[0]:dynamic.length===1?dynamic[0]:movable.length===1?movable[0]:undefined);
-      if(hit){executeSelection(hit,e,q);svg.current?.focus();return;}
+      if(hit){executeSelection(hit,e,q);svg.current?.focus({ preventScroll: e.pointerType === "touch" });return;}
     }
     if (overlap.length > 1 && s.tool !== "intersect" && (!e.altKey||s.tool==="select")) {
       const r = svg.current!.getBoundingClientRect();
@@ -1195,7 +1213,7 @@ export default function DrawingWorkbench(props: Props) {
       return;
     }
     executeSelection(hits[0], e, q);
-    svg.current?.focus();
+    svg.current?.focus({ preventScroll: e.pointerType === "touch" });
   };
   const move = (e: ReactPointerEvent) => {
     const q = local(e);
@@ -1428,6 +1446,78 @@ export default function DrawingWorkbench(props: Props) {
       update(after, true, "complete");
     }
     else update(docRef.current,false,"complete");
+  };
+  const cancelPointerDrag = () => {
+    cancelMove();
+    const drag = pointer.current;
+    pointer.current = null;
+    if (drag?.hybrid) hybrid.cancel();
+    setDraggingPointLabel(false);
+    setDragHint("");
+    setBox(null);
+    update(drag && drag.kind !== "pan" ? drag.before : docRef.current, false, "complete");
+  };
+  const touchSpan = () => {
+    const [a, b] = touches.current.values();
+    return {
+      midpoint: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as Vec2,
+      distance: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])),
+    };
+  };
+  const canvasDown = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (!webEditor || e.pointerType !== "touch") {
+      down(e);
+      return;
+    }
+    const active = touches.current;
+    if ((stateRef.current.tool === "select" && !pickingPlanar && !pickingBase) || pinch.current) {
+      if (active.size >= 2) return;
+      active.set(e.pointerId, local(e));
+      e.currentTarget.setPointerCapture(e.pointerId);
+      if (active.size === 2) {
+        cancelPointerDrag();
+        setCandidates(null);
+        setMenu(null);
+        pinch.current = { ...touchSpan(), view: docRef.current.view };
+        return;
+      }
+    }
+    if (e.isPrimary) down(e);
+  };
+  const canvasMove = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (webEditor && e.pointerType === "touch") {
+      const active = touches.current;
+      if (active.has(e.pointerId)) active.set(e.pointerId, local(e));
+      const start = pinch.current;
+      if (start) {
+        if (active.size !== 2 || !active.has(e.pointerId)) return;
+        const current = touchSpan();
+        const scale = Math.max(2, Math.min(2000, start.view.scale * current.distance / start.distance));
+        const center: Vec2 = [
+          start.view.center[0] + (start.midpoint[0] - size[0] / 2) / start.view.scale - (current.midpoint[0] - size[0] / 2) / scale,
+          start.view.center[1] + (start.midpoint[1] - size[1] / 2) / start.view.scale - (current.midpoint[1] - size[1] / 2) / scale,
+        ];
+        const currentDoc = docRef.current;
+        update({ ...currentDoc, view: { ...currentDoc.view, scale, center } }, false, "continuous");
+        return;
+      }
+      if (!e.isPrimary) return;
+    }
+    scheduleMove(e);
+  };
+  const finishCanvasPointer = (e: ReactPointerEvent<SVGSVGElement>, cancelled = false) => {
+    if (webEditor && e.pointerType === "touch") {
+      const active = touches.current;
+      const tracked = active.delete(e.pointerId);
+      if (pinch.current) {
+        if (tracked && active.size === 1) update(docRef.current, false, "complete");
+        if (active.size === 0) pinch.current = null;
+        return;
+      }
+      if (!e.isPrimary) return;
+    }
+    if (cancelled) cancelPointerDrag();
+    else up(e);
   };
   const actions = useRef({
     choose,
@@ -1884,7 +1974,7 @@ export default function DrawingWorkbench(props: Props) {
           <option value="2d">平面几何</option>
           <option value="3d">立体几何</option>
         </select>}
-        {doc.dimension==='3d'&&<button onClick={()=>{editor.current?.flush();choose("select");setGuidedConfiguration(undefined);setConstraintEditor("new");}}>按条件作图</button>}
+        {(doc.dimension==='3d'||!isTauri()&&!props.embedded)&&<button onClick={()=>{editor.current?.flush();choose("select");setGuidedConfiguration(undefined);setConstraintEditor("new");}}>按条件作图</button>}
         {doc.dimension==='3d'&&<button aria-pressed={mixed} onClick={()=>{
           choose('select');
           const current=docRef.current;
@@ -1899,7 +1989,7 @@ export default function DrawingWorkbench(props: Props) {
             className={state.tool === "select" && dragMode === "box" ? "active" : ""}
             title="点击选对象；空白处拖动框选；拖动自由点可修改位置"
             onClick={() => { choose("select"); setDragMode("box"); }}>
-            <MousePointer2 size={15} /> 选择 / 框选
+            <MousePointer2 size={15} /> {touchControls ? "选择" : "选择 / 框选"}
           </button>
           <button aria-pressed={dragMode === "pan"} className={dragMode === "pan" ? "active" : ""}
             title="拖动画布，不移动图形；也可随时按住空格或使用中键"
@@ -2170,6 +2260,10 @@ export default function DrawingWorkbench(props: Props) {
           </>
         )}
         <div className="draw-canvas" ref={canvas}>
+          {!isTauri() && !props.embedded && <div className="web-zoom-controls" role="group" aria-label="缩放画布">
+            <button aria-label="缩小画布" onClick={() => patchView({ scale: Math.max(2, doc.view.scale / 1.25) })}>−</button>
+            <button aria-label="放大画布" onClick={() => patchView({ scale: Math.min(2000, doc.view.scale * 1.25) })}>+</button>
+          </div>}
           {props.embedded&&<>
             {doc.dimension==='3d'&&<div className="draw-embedded-azimuth" onPointerDown={e=>e.stopPropagation()}><label>绕 z 轴 <output>{Math.round(doc.view.angle)}°</output><input type="range" aria-label="绕 z 轴旋转滑块" min={-180} max={180} step={1} value={doc.view.angle===180?180:((doc.view.angle+180)%360+360)%360-180} onChange={e=>patchView({mode:'space',angle:Number(e.target.value)})}/></label></div>}
             {doc.objects.some(o=>o.kind==='number'&&!o.hidden)&&<div className="draw-embedded-parameters" onPointerDown={e=>e.stopPropagation()}>{doc.objects.filter(o=>o.kind==='number'&&!o.hidden).map(o=>o.kind==='number'?<div key={o.id}><strong>{o.symbol??o.name}</strong><NumberSlider obj={o} value={geometry.numbers.get(o.id)??o.value} docRef={docRef} change={update} error={geometry.errors.get(o.id)} editor={editor} hybrid={hybrid}/></div>:null)}</div>}
@@ -2250,22 +2344,15 @@ export default function DrawingWorkbench(props: Props) {
             width="100%"
             height="100%"
             viewBox={`0 0 ${size[0]} ${size[1]}`}
-            onPointerDown={down}
+            onPointerDown={canvasDown}
             onDragStart={e => e.preventDefault()}
-            onPointerMove={scheduleMove}
-            onPointerUp={up}
-            onLostPointerCapture={() => setDraggingPointLabel(false)}
-            onPointerCancel={() => {
-              cancelMove();
-              update(docRef.current,false,"complete");
-              const d = pointer.current;
-              if(d?.hybrid)hybrid.cancel();
-              pointer.current = null;
+            onPointerMove={canvasMove}
+            onPointerUp={finishCanvasPointer}
+            onLostPointerCapture={e => {
               setDraggingPointLabel(false);
-              setDragHint("");
-              setBox(null);
-              if (d && d.kind !== "pan") update(d.before, false);
+              if (touches.current.has(e.pointerId)) finishCanvasPointer(e, true);
             }}
+            onPointerCancel={e => finishCanvasPointer(e, true)}
             onContextMenu={(e) => {
               e.preventDefault();
               const q = local(e),
@@ -3034,7 +3121,7 @@ export default function DrawingWorkbench(props: Props) {
                   />
                 ))}
               <small>Times New Roman · 导出不包含选择和预览。</small>
-              <button
+              {isTauri() && <button
                 onClick={() =>
                   void invoke<boolean>("drawing_choose_fonts")
                     .then((ok) => {
@@ -3044,16 +3131,20 @@ export default function DrawingWorkbench(props: Props) {
                 }
               >
                 选择字体文件…
-              </button>
+              </button>}
             </section>
           </aside>
         )}
       </main>
       <div className="tool-instructions" role="status">
         <strong>{dragHint || (state.tool === "select" ? dragMode === "pan"
-          ? "平移画布：按住鼠标拖动 · 滚轮缩放 · 点“选择 / 框选”返回编辑"
+          ? touchControls
+            ? "单指平移 · 双指缩放 · 点“选择”返回编辑"
+            : "平移画布：按住鼠标拖动 · 滚轮缩放 · 点“选择 / 框选”返回编辑"
           : selectedInverse?.derived?.type==="locus" ? `拖动从动点 ${rname(selection[0])}，沿轨迹反向调整主动点 ${rname(selectedInverse.derived.driver)} · 拖动点名可调整标签`
-          : "选择 / 框选：点击选对象 · 空白拖动框选 · 拖动自由点 · 空格临时平移"
+          : touchControls
+            ? "点按选对象 · 拖动空白处平移 · 双指缩放"
+            : "选择 / 框选：点击选对象 · 空白拖动框选 · 拖动自由点 · 空格临时平移"
           : `${toolGroups.flatMap(g => g.items).find(([id]) => id === state.tool)?.[1] ?? "作图"} · ${toolStep(state)}`)}</strong>
         <span>
           {snap && state.tool !== "select"
@@ -3076,8 +3167,8 @@ export default function DrawingWorkbench(props: Props) {
             className="drawing-context-menu"
             role="menu"
             style={{
-              left: Math.min(window.innerWidth - 240, menu.x),
-              top: Math.min(window.innerHeight - 420, menu.y),
+              left: Math.max(4, Math.min(window.innerWidth - 240, menu.x)),
+              top: Math.max(4, Math.min((window.visualViewport?.height ?? window.innerHeight) - 420, menu.y)),
             }}
           >
             {contextActions.map(([label, action]) => (

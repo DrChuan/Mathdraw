@@ -201,6 +201,7 @@ export function ExpressionPanel({
               editor={editor}
               error={results.errors.get(obj.id)}
               result={results.points.get(obj.id)?.p}
+              exactIntersection={results.points.get(obj.id)?.exactIntersection}
               numberValue={results.numbers.get(obj.id)}
               onContext={(x, y) => onContext(obj.id, x, y)}
               onConstraintEdit={onConstraintEdit}
@@ -445,6 +446,7 @@ function ExpressionRow({
   editor,
   error,
   result,
+  exactIntersection,
   numberValue,
   onContext,
   onConstraintEdit,
@@ -461,6 +463,7 @@ function ExpressionRow({
   editor: RefObject<ExpressionEditor | null>;
   error?: string;
   result?: number[];
+  exactIntersection?: import("./geometry").ResolvedPoint["exactIntersection"];
   numberValue?: number;
   onContext: (x: number, y: number) => void;
   hybrid?: {begin:()=>void; move:(target:HybridTarget)=>void; finish:()=>void};
@@ -612,7 +615,19 @@ function ExpressionRow({
           </button>
         )}
         {editing && <FormulaPreview source={preview} />}
-        {result && !error && (
+        {result && !error && exactIntersection && doc.dimension === "2d" ? (
+          <div className="expression-result">
+            = <FormulaPreview source={`(${exactIntersection.map((root, i) => root.expression ? mathPreview(root.expression) : `\\alpha_{${i + 1}}`).join(", ")})`}/>
+            {exactIntersection.some(root => !root.expression) && <details>
+              <summary>精确代数根</summary>
+              {exactIntersection.map((root, i) => root.expression || !("polynomial" in root) ? null : <div key={i}>
+                <FormulaPreview source={`\\alpha_{${i + 1}}: ${root.polynomial.map((coefficient, power) =>
+                  Number(coefficient) === 0 ? "" : `${power && Number(coefficient) > 0 ? "+" : ""}${coefficient}${power ? "t" : ""}${power > 1 ? `^{${power}}` : ""}`).join("").replace(/^\+/, "")}=0`}/>
+                <div>根的隔离区间 [{(root.rationalInterval ?? root.interval).join(", ")}]</div>
+              </div>)}
+            </details>}
+          </div>
+        ) : result && !error && (
           <div className="expression-result">
             {exactCoordinates(doc.dimension === "2d" ? result.slice(0,2):result).approximate?"≈":"="}
             <FormulaPreview source={mathPreview(exactCoordinates(doc.dimension === "2d" ? result.slice(0,2):result).source)}/>

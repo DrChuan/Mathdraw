@@ -153,3 +153,42 @@ button.timeline-band {
 }
 button.timeline-band:hover, button.timeline-band[aria-pressed="true"] { background: #c04e25; }
 .timeline-detail { min-height: 1.3em; font-variant-numeric: tabular-nums; }
+.paper-header { position: relative; }
+.paper-inbox { position: absolute; top: 12px; right: 16px; }
+.paper-primary-actions { display: flex; align-items: center; gap: 8px; margin: 8px 0 12px; }
+.paper-controls { gap: 8px 12px; align-items: center; }
+
+.compose { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.compose-controls { border-bottom: 1px solid var(--line); padding: 14px clamp(16px, 4vw, 48px); }
+.compose-controls .check { margin-right: 14px; }
+.compose-date-range { margin-top: 10px; }
+.compose-date-range label:not(.check) { display: flex; align-items: center; }
+.compose-date-range input { width: auto; }
+.compose-controls label.compose-slider { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
+.compose-slider input { width: min(350px, 60%); }
+.compose-slider output { font-variant-numeric: tabular-nums; }
+.compose-tabs button[aria-pressed="true"] { color: var(--accent-ink); border-color: var(--accent); }
+.compose-body { flex: 1; padding: 0 clamp(16px, 4vw, 48px) 24px; }
+.compose-group { border-bottom: 1px solid var(--line); padding: 12px 0; }
+.compose-group h2 { margin: 0 0 8px; }
+.compose-group small, .compose-list small { margin-inline-start: 8px; color: var(--muted); font-weight: 400; }
+.compose-split { display: grid; grid-template-columns: 1fr 1fr; }
+.compose-split > div { min-width: 0; padding: 0 12px; }
+.compose-split h3 { margin: 0 0 6px; color: var(--muted); }
+.compose-split .compose-above { border-inline-start: 2px solid var(--accent); }
+.compose-above h3 { color: var(--accent-ink); }
+.compose-samples { display: flex; flex-wrap: wrap; gap: 5px; }
+.compose-item { display: inline-block; }
+.compose-item label, .compose-item > span { display: flex; align-items: center; flex-wrap: wrap; padding: 3px 6px; border-radius: 6px; }
+.compose-item label { cursor: pointer; gap: 4px; background: var(--soft); }
+.compose-item label:hover, .compose-item label:focus-within { outline: 1px solid var(--accent); }
+.compose-item input[type="checkbox"] { margin: 0 3px 0 0; }
+.compose-list { list-style: none; padding: 0; }
+.compose-list li { margin-bottom: 5px; }
+.compose-preview { position: fixed; z-index: 20; width: min(520px, calc(100vw - 16px)); max-height: min(300px, 80vh);
+  overflow: auto; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 6px 22px #0003; }
+.compose-preview > strong { display: block; margin-bottom: 8px; }
+.compose-preview img.question-image { max-height: 125px; object-fit: contain; }
+.paper-question:has(.compose-paper-pick) { grid-template-columns: 70px minmax(0, 1fr) 24px; }
+.paper-question-tools label.compose-paper-pick { display: inline-flex; align-items: center; justify-content: center; width: 22px; }

@@ -208,6 +208,7 @@ export function roots(
   fn: (t: number) => number,
   lo: number,
   hi: number,
+  budgetMs = 12,
 ): number[] {
   const out: number[] = [],
     steps = 1200,
@@ -228,7 +229,7 @@ export function roots(
     fa = fn(a);
   accept(a);
   for (let i = 1; i <= steps; i++) {
-    if(i%16===0 && performance.now()-started>12)
+    if(i%16===0 && performance.now()-started>budgetMs)
       throw new Error("曲线求解超时，请缩小范围或简化表达式");
     const b = lo + i * step,
       fb = fn(b);
